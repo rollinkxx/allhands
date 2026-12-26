@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">OpenHands Mobile</string>
+    <string name="app_shell_description">Native Android client for OpenHands Cloud.</string>
+    <string name="app_shell_status">Project foundation is ready for API integration.</string>
+</resources>

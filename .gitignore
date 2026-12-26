@@ -1,0 +1,17 @@
+# Gradle and Android Studio
+.gradle/
+.idea/
+local.properties
+build/
+**/build/
+*.iml
+
+# Android artifacts
+*.apk
+*.aab
+*.ap_
+
+# Signing material - never commit private keys or signing credentials
+*.jks
+*.keystore
+keystore.properties
