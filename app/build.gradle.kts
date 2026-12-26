@@ -11,12 +11,16 @@ android {
     namespace = "com.rollinkxx.allhands"
     compileSdk = 36
 
+    // Tag-triggered releases override these so an APK installs over the previous one.
+    val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 1
+    val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "0.1.0"
+
     defaultConfig {
         applicationId = "com.rollinkxx.allhands"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }

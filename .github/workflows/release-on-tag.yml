@@ -1,0 +1,188 @@
+name: Release on tag
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and (optionally) publish, e.g. v0.1.1"
+        required: true
+        type: string
+      publish:
+        description: "Create the GitHub release (the tag must already exist)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-on-tag-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign, and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+    steps:
+      - name: Validate tag and derive version
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' does not match vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          VERSION_NAME="${TAG#v}"
+          CORE="${VERSION_NAME%%-*}"
+          IFS=. read -r MAJOR MINOR PATCH <<< "$CORE"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))" >> "$GITHUB_ENV"
+          if [[ "$VERSION_NAME" == *-* ]]; then
+            echo "PRERELEASE=true" >> "$GITHUB_ENV"
+          else
+            echo "PRERELEASE=false" >> "$GITHUB_ENV"
+          fi
+          {
+            echo "### Release plan"
+            echo "- tag: \`$TAG\`"
+            echo "- versionName: \`$VERSION_NAME\`"
+            echo "- publish: \`$PUBLISH\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Check signing secrets are present
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required repository secret: $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Decode keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PappVersionName="$VERSION_NAME" \
+            -PappVersionCode="$VERSION_CODE" \
+            --stacktrace --console=plain
+
+      - name: Verify APK signature and version
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Signed APK not found at $APK"
+            exit 1
+          fi
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          BADGING="$("$AAPT2" dump badging "$APK" | head -1)"
+          echo "badging: $BADGING"
+          if [[ "$BADGING" != *"versionName='$VERSION_NAME'"* ]]; then
+            echo "::error::APK versionName does not match tag version $VERSION_NAME"
+            exit 1
+          fi
+          if [[ "$BADGING" != *"versionCode='$VERSION_CODE'"* ]]; then
+            echo "::error::APK versionCode is not the expected $VERSION_CODE"
+            exit 1
+          fi
+          cp "$APK" "allhands-${VERSION_NAME}.apk"
+          sha256sum "allhands-${VERSION_NAME}.apk" | tee SHA256SUMS.txt
+          {
+            echo "### Artifact"
+            echo "- file: \`allhands-${VERSION_NAME}.apk\`"
+            echo "- versionCode: \`$VERSION_CODE\`"
+            echo "- sha256: \`$(cut -d' ' -f1 SHA256SUMS.txt)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: allhands-release-${{ env.VERSION_NAME }}
+          path: |
+            allhands-${{ env.VERSION_NAME }}.apk
+            SHA256SUMS.txt
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Fail early if the release already exists
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists; refusing to overwrite it"
+            exit 1
+          fi
+
+      - name: Publish GitHub release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(release create "$TAG"
+            --repo "$GITHUB_REPOSITORY"
+            --verify-tag
+            --title "All Hands Android $VERSION_NAME"
+            --generate-notes
+            "allhands-${VERSION_NAME}.apk"
+            "SHA256SUMS.txt")
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets
+
+      - name: Remove decoded keystore
+        if: always()
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_FILE:-}" ]; then
+            rm -f "$ANDROID_KEYSTORE_FILE"
+          fi
