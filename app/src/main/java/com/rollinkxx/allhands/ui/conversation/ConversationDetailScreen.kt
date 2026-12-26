@@ -735,8 +735,7 @@ private fun ToolLine(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .testTag(ConversationDetailTestTags.entry(entry.id))
-            .semantics(mergeDescendants = true) {},
+            .testTag(ConversationDetailTestTags.entry(entry.id)),
     ) {
         Box(
             modifier = Modifier

@@ -12,6 +12,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -268,15 +271,20 @@ class ChatUiStateTest {
                 )
             }
         }
-        waitForTag(ConversationDetailTestTags.entry("u300"))
+        waitForTag(ConversationDetailTestTags.EventList)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("u300")))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("u300")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.LoadEarlier))
         composeRule.onNodeWithTag(ConversationDetailTestTags.LoadEarlier).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.LoadEarlier).performClick()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag(ConversationDetailTestTags.LoadEarlier)
                 .fetchSemanticsNodes().isEmpty()
         }
-        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).performScrollToIndex(1)
-        waitForTag(ConversationDetailTestTags.entry("u1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("u1")))
         composeRule.onNodeWithTag(ConversationDetailTestTags.entry("u1")).assertIsDisplayed()
     }
 
@@ -288,7 +296,8 @@ class ChatUiStateTest {
             onNewMessagesSeen = { seen = true },
         )
         waitForTag(ConversationDetailTestTags.NewMessages)
-        composeRule.onNodeWithText("3 new").assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertTextContains("3 new")
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).performClick()
         composeRule.waitUntil(5_000) { seen }
     }
@@ -303,9 +312,14 @@ class ChatUiStateTest {
         assertEquals("copy this text", clipboardText())
     }
 
+    /** Clipboard services need a Looper, so read them from the main thread. */
     private fun clipboardText(): String? {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        return clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        var value: String? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            value = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        }
+        return value
     }
 
     @Test
@@ -317,7 +331,8 @@ class ChatUiStateTest {
             ),
         )
         waitForTag(ConversationDetailTestTags.entry("u1"))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.status("u1")).assertIsDisplayed()
+        composeRule.onNodeWithText("Sending…", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Network error.", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.retrySend("u2")).assertIsDisplayed()
     }
 
