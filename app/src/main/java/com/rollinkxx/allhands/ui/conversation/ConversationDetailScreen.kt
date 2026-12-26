@@ -50,7 +50,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -140,6 +139,7 @@ object ConversationDetailTestTags {
     const val LoadEarlier = "conversation_detail_load_earlier"
     const val EarlierError = "conversation_detail_earlier_error"
     const val NewMessages = "conversation_detail_new_messages"
+    const val NewMessagesCount = "conversation_detail_new_messages_count"
     const val Title = "conversation_detail_title"
     const val SandboxChip = "conversation_detail_sandbox_chip"
     const val ExecutionChip = "conversation_detail_execution_chip"
@@ -443,25 +443,40 @@ fun ConversationDetailScreen(
                         exit = fadeOut(tween(MotionSpecs.fabEnter.duration(animationsEnabled))) +
                             scaleOut(targetScale = 0.9f),
                     ) {
-                        ExtendedFloatingActionButton(
+                        Surface(
                             onClick = {
                                 onNewMessagesSeen()
                                 scope.launch {
                                     listState.requestScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
                                 }
                             },
-                            modifier = Modifier.testTag(ConversationDetailTestTags.NewMessages),
-                            text = {
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shadowElevation = 3.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ConversationDetailTestTags.NewMessages),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                ActivityDot(working = false, size = 6)
                                 Text(
-                                    pluralStringResource(
+                                    text = pluralStringResource(
                                         R.plurals.chat_new_messages,
                                         state.newMessageCount,
                                         state.newMessageCount,
                                     ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.testTag(
+                                        ConversationDetailTestTags.NewMessagesCount,
+                                    ),
                                 )
-                            },
-                            icon = { ActivityDot(working = false, size = 6) },
-                        )
+                            }
+                        }
                     }
                 }
             }

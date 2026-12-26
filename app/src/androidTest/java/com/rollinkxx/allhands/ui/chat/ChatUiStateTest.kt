@@ -12,7 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -297,7 +297,10 @@ class ChatUiStateTest {
         )
         waitForTag(ConversationDetailTestTags.NewMessages)
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertTextContains("3 new")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
+            .assertTextEquals("3 new")
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).performClick()
         composeRule.waitUntil(5_000) { seen }
     }
