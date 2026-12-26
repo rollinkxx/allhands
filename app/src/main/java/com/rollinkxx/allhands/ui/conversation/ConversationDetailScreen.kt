@@ -1064,14 +1064,12 @@ private fun InputBar(
                     interactionSource = interaction,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .widthIn(min = 64.dp)
                         .scale(scale)
                         .testTag(ConversationDetailTestTags.Send),
                 ) {
+                    // Grows with the font scale instead of clipping inside a fixed 48dp box.
                     Box(
-                        modifier = Modifier
-                            .size(width = 64.dp, height = 48.dp)
-                            .padding(horizontal = 4.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -1082,7 +1080,6 @@ private fun InputBar(
                             },
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
-                            modifier = Modifier.semantics { },
                         )
                     }
                 }
