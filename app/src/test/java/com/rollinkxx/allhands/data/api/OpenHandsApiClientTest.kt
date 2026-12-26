@@ -1,5 +1,8 @@
 package com.rollinkxx.allhands.data.api
 
+import com.rollinkxx.allhands.data.api.model.ConversationMessageRequest
+import com.rollinkxx.allhands.data.api.model.MessageTextPart
+import com.rollinkxx.allhands.data.api.model.StartConversationRequest
 import java.net.ConnectException
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
@@ -306,6 +309,101 @@ class OpenHandsApiClientTest {
 
         assertTrue(result is ApiResult.Failure)
         assertTrue((result as ApiResult.Failure).error is ApiError.Serialization)
+    }
+
+    @Test
+    fun `startAppConversation posts the documented body and parses the start task`() = runTest {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """
+                    {
+                      "id": "task_1",
+                      "status": "WORKING",
+                      "detail": null,
+                      "app_conversation_id": null,
+                      "created_at": "2026-12-26T10:00:00Z",
+                      "request": {"selected_repository": "owner/repo"},
+                      "unknown_field": "ignored"
+                    }
+                """.trimIndent(),
+            ),
+        )
+        val request = StartConversationRequest(
+            initialMessage = ConversationMessageRequest(
+                content = listOf(MessageTextPart(type = "text", text = "do it")),
+            ),
+            selectedRepository = "owner/repo",
+            selectedBranch = "main",
+            title = "My task",
+        )
+
+        val result = api().startAppConversation(request)
+
+        assertTrue(result is ApiResult.Success)
+        val task = (result as ApiResult.Success).value
+        assertEquals("task_1", task.id)
+        assertEquals("WORKING", task.status)
+        assertNull(task.appConversationId)
+
+        val recorded = server.takeRequest()
+        assertEquals("POST", recorded.method)
+        assertEquals("/api/v1/app-conversations", recorded.url.encodedPath)
+        assertEquals("Bearer $API_KEY", recorded.headers["Authorization"])
+        assertEquals("application/json; charset=utf-8", recorded.headers["Content-Type"])
+        assertEquals(
+            """{"initial_message":{"content":[{"type":"text","text":"do it"}]},""" +
+                """"selected_repository":"owner/repo","selected_branch":"main","title":"My task"}""",
+            recorded.body?.utf8(),
+        )
+    }
+
+    @Test
+    fun `startAppConversation omits blank optional fields`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"id":"task_1","status":"WORKING"}"""))
+
+        api().startAppConversation(
+            StartConversationRequest(
+                initialMessage = ConversationMessageRequest(listOf(MessageTextPart(type = "text", text = "only text"))),
+            ),
+        )
+
+        assertEquals(
+            """{"initial_message":{"content":[{"type":"text","text":"only text"}]}}""",
+            server.takeRequest().body?.utf8(),
+        )
+    }
+
+    @Test
+    fun `getStartTasks sends ids and skips null entries`() = runTest {
+        server.enqueue(
+            MockResponse(
+                code = 200,
+                body = """[{"id":"task_1","status":"READY","app_conversation_id":"conv_1"},null]""",
+            ),
+        )
+
+        val result = api().getStartTasks(listOf("task_1"))
+
+        assertTrue(result is ApiResult.Success)
+        val tasks = (result as ApiResult.Success).value
+        assertEquals(1, tasks.size)
+        assertEquals("READY", tasks.single().status)
+        assertEquals("conv_1", tasks.single().appConversationId)
+        assertTrue(tasks.single().isReady)
+
+        val recorded = server.takeRequest()
+        assertEquals("/api/v1/app-conversations/start-tasks", recorded.url.encodedPath)
+        assertEquals("task_1", recorded.url.queryParameter("ids"))
+    }
+
+    @Test
+    fun `getStartTasks maps auth failures`() = runTest {
+        server.enqueue(MockResponse(code = 401, body = """{"detail":"expired"}"""))
+
+        val result = api().getStartTasks(listOf("task_1"))
+
+        assertEquals(ApiResult.Failure(ApiError.Unauthorized), result)
     }
 
     @Test

@@ -184,4 +184,21 @@ class OpenHandsDtoTest {
 
         assertEquals(JsonPrimitive(42), event.value)
     }
+
+    @Test
+    fun `session key is parsed but never printed`() {
+        val payload = """
+            {
+              "id": "conv_04",
+              "conversation_url": "https://sandbox.prod-runtime.all-hands.dev/api/conversations/conv_04",
+              "session_api_key": "super-secret-session-key"
+            }
+        """.trimIndent()
+
+        val item = OpenHandsJson.decodeFromString(AppConversation.serializer(), payload)
+
+        assertEquals("super-secret-session-key", item.sessionApiKey)
+        assertTrue(!item.toString().contains("super-secret-session-key"))
+        assertTrue(item.toString().contains("<redacted>"))
+    }
 }

@@ -13,4 +13,18 @@ sealed interface ApiError {
     data class UnexpectedStatus(val statusCode: Int) : ApiError
     data class Network(val cause: IOException) : ApiError
     data class Serialization(val cause: Throwable) : ApiError
+
+    /** Client-side validation failure, detected before any request is sent. */
+    data class Local(val failure: LocalFailure) : ApiError
+}
+
+enum class LocalFailure {
+    EmptyFile,
+    FileTooLarge,
+    InvalidFileName,
+    InvalidUploadPath,
+    UntrustedAgentServer,
+    MissingSessionKey,
+    UnreadableFile,
+    EmptyInstruction,
 }

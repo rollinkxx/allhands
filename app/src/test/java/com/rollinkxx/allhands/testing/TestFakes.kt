@@ -4,19 +4,27 @@ import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.OpenHandsApi
 import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.AppConversationPage
+import com.rollinkxx.allhands.data.api.model.AppConversationStartTask
 import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
 import com.rollinkxx.allhands.data.api.model.LlmMessage
 import com.rollinkxx.allhands.data.api.model.MessageContentPart
 import com.rollinkxx.allhands.data.api.model.Observation
+import com.rollinkxx.allhands.data.api.model.StartConversationRequest
 import com.rollinkxx.allhands.data.api.model.User
 import com.rollinkxx.allhands.data.repository.AuthRepository
+import com.rollinkxx.allhands.data.repository.ConversationCreationRepository
+import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.repository.SignInOutcome
+import com.rollinkxx.allhands.data.repository.StartConversationInput
 import com.rollinkxx.allhands.data.secure.ApiKeyStore
 import com.rollinkxx.allhands.data.secure.AuthIdentity
 import com.rollinkxx.allhands.data.secure.KeyValueStore
 import com.rollinkxx.allhands.data.secure.SecretCipher
+import com.rollinkxx.allhands.data.upload.AgentServerApi
+import com.rollinkxx.allhands.data.upload.AgentServerEndpoint
+import com.rollinkxx.allhands.data.upload.UploadSource
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -109,9 +117,16 @@ class FakeOpenHandsApi : OpenHandsApi {
     var searchResult: ApiResult<AppConversationPage> = ApiResult.Success(AppConversationPage())
     var eventsResult: ApiResult<ConversationEventPage> = ApiResult.Success(ConversationEventPage())
     var sendResult: ApiResult<Unit> = ApiResult.Success(Unit)
+    var conversationsResult: ApiResult<List<AppConversation>> = ApiResult.Success(emptyList())
+    var startResult: ApiResult<AppConversationStartTask> =
+        ApiResult.Success(AppConversationStartTask(id = "task_1", status = "WORKING"))
+    var startTasksHandler: suspend (List<String>) -> ApiResult<List<AppConversationStartTask>> =
+        { ApiResult.Success(emptyList()) }
 
     val searchCalls = mutableListOf<SearchCall>()
     val sendCalls = mutableListOf<Pair<String, String>>()
+    val startCalls = mutableListOf<StartConversationRequest>()
+    val startTaskCalls = mutableListOf<List<String>>()
 
     override suspend fun currentUser(): ApiResult<User> = userResult
 
@@ -125,7 +140,7 @@ class FakeOpenHandsApi : OpenHandsApi {
     }
 
     override suspend fun getAppConversations(ids: List<String>): ApiResult<List<AppConversation>> =
-        ApiResult.Success(emptyList())
+        conversationsResult
 
     override suspend fun searchConversationEvents(
         conversationId: String,
@@ -135,6 +150,18 @@ class FakeOpenHandsApi : OpenHandsApi {
     override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> {
         sendCalls += conversationId to text
         return sendResult
+    }
+
+    override suspend fun startAppConversation(
+        request: StartConversationRequest,
+    ): ApiResult<AppConversationStartTask> {
+        startCalls += request
+        return startResult
+    }
+
+    override suspend fun getStartTasks(ids: List<String>): ApiResult<List<AppConversationStartTask>> {
+        startTaskCalls += ids
+        return startTasksHandler(ids)
     }
 }
 
@@ -198,3 +225,69 @@ fun observationEvent(id: String, text: String, timestamp: String) = Conversation
     toolName = "terminal",
     observation = Observation(content = listOf(MessageContentPart("text", text))),
 )
+
+class FakeConversationCreationRepository : ConversationCreationRepository {
+    var startHandler: suspend (StartConversationInput) -> ApiResult<AppConversationStartTask> =
+        { ApiResult.Success(AppConversationStartTask(id = "task_1", status = "WORKING")) }
+    var startTaskHandler: suspend (String) -> ApiResult<AppConversationStartTask?> =
+        { ApiResult.Success(null) }
+
+    val startCalls = mutableListOf<StartConversationInput>()
+    val startTaskCalls = mutableListOf<String>()
+
+    override suspend fun startConversation(
+        input: StartConversationInput,
+    ): ApiResult<AppConversationStartTask> {
+        startCalls += input
+        return startHandler(input)
+    }
+
+    override suspend fun startTask(startTaskId: String): ApiResult<AppConversationStartTask?> {
+        startTaskCalls += startTaskId
+        return startTaskHandler(startTaskId)
+    }
+}
+
+class FakeConversationFilesRepository : ConversationFilesRepository {
+    var uploadHandler: suspend (String, UploadSource) -> ApiResult<Unit> =
+        { _, _ -> ApiResult.Success(Unit) }
+
+    val uploadCalls = mutableListOf<Pair<String, UploadSource>>()
+
+    override suspend fun uploadFile(conversationId: String, source: UploadSource): ApiResult<Unit> {
+        uploadCalls += conversationId to source
+        return uploadHandler(conversationId, source)
+    }
+}
+
+data class AgentUploadCall(
+    val workspaceAbsolutePath: String,
+    val source: UploadSource,
+)
+
+class FakeAgentServerApi(
+    var workspaceResult: ApiResult<String> = ApiResult.Success("/workspace/project/allhands"),
+    var uploadResult: ApiResult<Unit> = ApiResult.Success(Unit),
+) : AgentServerApi {
+
+    val workspaceCalls = mutableListOf<Pair<AgentServerEndpoint, String>>()
+    val uploadCalls = mutableListOf<AgentUploadCall>()
+
+    override suspend fun workspaceDirectory(
+        endpoint: AgentServerEndpoint,
+        sessionApiKey: String,
+    ): ApiResult<String> {
+        workspaceCalls += endpoint to sessionApiKey
+        return workspaceResult
+    }
+
+    override suspend fun uploadFile(
+        endpoint: AgentServerEndpoint,
+        sessionApiKey: String,
+        absolutePath: String,
+        source: UploadSource,
+    ): ApiResult<Unit> {
+        uploadCalls += AgentUploadCall(absolutePath, source)
+        return uploadResult
+    }
+}

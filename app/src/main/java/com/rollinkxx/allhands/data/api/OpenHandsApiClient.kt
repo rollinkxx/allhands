@@ -2,7 +2,11 @@ package com.rollinkxx.allhands.data.api
 
 import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.AppConversationPage
+import com.rollinkxx.allhands.data.api.model.AppConversationStartTask
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.data.api.model.ConversationMessageRequest
+import com.rollinkxx.allhands.data.api.model.MessageTextPart
+import com.rollinkxx.allhands.data.api.model.StartConversationRequest
 import com.rollinkxx.allhands.data.api.model.User
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -10,7 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -80,8 +84,8 @@ class OpenHandsApiClient(
         text: String,
     ): ApiResult<Unit> {
         val body = json.encodeToString(
-            SendMessageRequest.serializer(),
-            SendMessageRequest(content = listOf(TextPart(type = "text", text = text))),
+            ConversationMessageRequest.serializer(),
+            ConversationMessageRequest(content = listOf(MessageTextPart(type = "text", text = text))),
         )
         return post(
             baseUrl.newBuilder()
@@ -92,6 +96,38 @@ class OpenHandsApiClient(
             body,
         )
     }
+
+    override suspend fun startAppConversation(
+        request: StartConversationRequest,
+    ): ApiResult<AppConversationStartTask> =
+        postForBody(
+            url("api/v1/app-conversations"),
+            json.encodeToString(StartConversationRequest.serializer(), request),
+            AppConversationStartTask.serializer(),
+        )
+
+    override suspend fun getStartTasks(ids: List<String>): ApiResult<List<AppConversationStartTask>> =
+        request(
+            url("api/v1/app-conversations/start-tasks") {
+                addQueryParameter("ids", ids.joinToString(","))
+            },
+        ) { body ->
+            when (val payload = json.parseToJsonElement(body)) {
+                is JsonArray -> payload.mapNotNull { element ->
+                    if (element is JsonNull) {
+                        null
+                    } else {
+                        json.decodeFromJsonElement(AppConversationStartTask.serializer(), element)
+                    }
+                }
+
+                is JsonObject -> listOf(
+                    json.decodeFromJsonElement(AppConversationStartTask.serializer(), payload),
+                )
+
+                else -> throw SerializationException("Unexpected payload shape for start-tasks lookup")
+            }
+        }
 
     private fun url(path: String, configure: HttpUrl.Builder.() -> Unit = {}): HttpUrl =
         baseUrl.newBuilder()
@@ -126,6 +162,20 @@ class OpenHandsApiClient(
         }
 
     private suspend fun post(url: HttpUrl, body: String): ApiResult<Unit> =
+        executePost(url, body) { ApiResult.Success(Unit) }
+
+    private suspend fun <T> postForBody(
+        url: HttpUrl,
+        body: String,
+        deserializer: DeserializationStrategy<T>,
+    ): ApiResult<T> =
+        executePost(url, body) { payload -> json.decodeFromString(deserializer, payload) }
+
+    private suspend fun <T> executePost(
+        url: HttpUrl,
+        body: String,
+        decode: (String) -> T,
+    ): ApiResult<T> =
         withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url(url)
@@ -139,7 +189,7 @@ class OpenHandsApiClient(
                     if (!response.isSuccessful) {
                         ApiResult.Failure(apiErrorForStatus(response.code, response.retryAfterSeconds()))
                     } else {
-                        ApiResult.Success(Unit)
+                        decodeBody(decode, response.body.string())
                     }
                 }
             } catch (io: IOException) {
@@ -177,9 +227,3 @@ internal fun apiErrorForStatus(statusCode: Int, retryAfterSeconds: Long?): ApiEr
 }
 
 private fun Response.retryAfterSeconds(): Long? = header("Retry-After")?.trim()?.toLongOrNull()
-
-@Serializable
-private data class SendMessageRequest(val content: List<TextPart>)
-
-@Serializable
-private data class TextPart(val type: String, val text: String)

@@ -2,7 +2,9 @@ package com.rollinkxx.allhands.data.api
 
 import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.AppConversationPage
+import com.rollinkxx.allhands.data.api.model.AppConversationStartTask
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.data.api.model.StartConversationRequest
 import com.rollinkxx.allhands.data.api.model.User
 
 interface OpenHandsApi {
@@ -25,6 +27,11 @@ interface OpenHandsApi {
         conversationId: String,
         text: String,
     ): ApiResult<Unit>
+
+    /** Non-idempotent: a failed call must never be retried automatically. */
+    suspend fun startAppConversation(request: StartConversationRequest): ApiResult<AppConversationStartTask>
+
+    suspend fun getStartTasks(ids: List<String>): ApiResult<List<AppConversationStartTask>>
 
     companion object {
         const val DEFAULT_LIMIT = 20
