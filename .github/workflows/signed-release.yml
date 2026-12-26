@@ -7,6 +7,11 @@ on:
         description: "Free-form note stored with the artifact name (optional)"
         required: false
         default: ""
+  push:
+    branches:
+      - feat/android-greenfield
+    paths:
+      - .github/signed-release-trigger
 
 permissions:
   contents: read
