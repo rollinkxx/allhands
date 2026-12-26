@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.testing.FakeConversationFilesRepository
 import com.rollinkxx.allhands.testing.FakeConversationRepository
 import com.rollinkxx.allhands.testing.actionEvent
 import com.rollinkxx.allhands.testing.assistantMessage
@@ -56,6 +57,7 @@ class ConversationDetailRouteTest {
                 ConversationDetailRoute(
                     conversationId = "conv_1",
                     repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
                     onBack = {},
                     onSessionExpired = {},
                     pollIntervalMillis = 60_000,

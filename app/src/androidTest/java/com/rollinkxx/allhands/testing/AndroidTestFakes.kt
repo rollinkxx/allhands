@@ -3,12 +3,17 @@ package com.rollinkxx.allhands.testing
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.AppConversationPage
+import com.rollinkxx.allhands.data.api.model.AppConversationStartTask
 import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
 import com.rollinkxx.allhands.data.api.model.LlmMessage
 import com.rollinkxx.allhands.data.api.model.MessageContentPart
 import com.rollinkxx.allhands.data.api.model.Observation
+import com.rollinkxx.allhands.data.repository.ConversationCreationRepository
+import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
+import com.rollinkxx.allhands.data.repository.StartConversationInput
+import com.rollinkxx.allhands.data.upload.UploadSource
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -89,3 +94,34 @@ fun unknownEvent(id: String) = ConversationEvent(
     timestamp = "2026-12-26T10:00:12Z",
     value = JsonObject(mapOf("api_key" to JsonPrimitive("never-rendered"))),
 )
+
+class FakeConversationFilesRepository : ConversationFilesRepository {
+    var uploadResult: ApiResult<Unit> = ApiResult.Success(Unit)
+    val uploadCalls = mutableListOf<Pair<String, UploadSource>>()
+
+    override suspend fun uploadFile(conversationId: String, source: UploadSource): ApiResult<Unit> {
+        uploadCalls += conversationId to source
+        return uploadResult
+    }
+}
+
+class FakeConversationCreationRepository : ConversationCreationRepository {
+    var startResult: ApiResult<AppConversationStartTask> =
+        ApiResult.Success(AppConversationStartTask(id = "task_1", status = "WORKING"))
+    var pollResult: ApiResult<AppConversationStartTask?> = ApiResult.Success(null)
+
+    val startCalls = mutableListOf<StartConversationInput>()
+    val startTaskCalls = mutableListOf<String>()
+
+    override suspend fun startConversation(
+        input: StartConversationInput,
+    ): ApiResult<AppConversationStartTask> {
+        startCalls += input
+        return startResult
+    }
+
+    override suspend fun startTask(startTaskId: String): ApiResult<AppConversationStartTask?> {
+        startTaskCalls += startTaskId
+        return pollResult
+    }
+}

@@ -1,5 +1,7 @@
 package com.rollinkxx.allhands.ui.conversation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,10 +33,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -48,20 +52,28 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.rollinkxx.allhands.R
+import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
+import com.rollinkxx.allhands.data.upload.SafUploadResult
+import com.rollinkxx.allhands.data.upload.SafUploadSource
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 
 object ConversationDetailTestTags {
     const val Screen = "conversation_detail_screen"
     const val Input = "conversation_detail_input"
     const val Send = "conversation_detail_send"
+    const val Attach = "conversation_detail_attach"
     const val Retry = "conversation_detail_retry"
     const val Back = "conversation_detail_back"
     const val Loading = "conversation_detail_loading"
     const val Error = "conversation_detail_error"
     const val Empty = "conversation_detail_empty"
     const val SendError = "conversation_detail_send_error"
+    const val UploadStatus = "conversation_detail_upload_status"
+    const val UploadError = "conversation_detail_upload_error"
+    const val Uploading = "conversation_detail_uploading"
     const val EventList = "conversation_detail_events"
 
     fun entry(id: String): String = "conversation_detail_entry_$id"
@@ -71,6 +83,7 @@ object ConversationDetailTestTags {
 fun ConversationDetailRoute(
     conversationId: String,
     repository: ConversationRepository,
+    filesRepository: ConversationFilesRepository,
     onBack: () -> Unit,
     onSessionExpired: () -> Unit,
     modifier: Modifier = Modifier,
@@ -82,6 +95,7 @@ fun ConversationDetailRoute(
                 ConversationDetailViewModel(
                     conversationId = conversationId,
                     repository = repository,
+                    filesRepository = filesRepository,
                     pollIntervalMillis = pollIntervalMillis,
                 )
             }
@@ -90,6 +104,18 @@ fun ConversationDetailRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                when (val read = SafUploadSource.read(context, uri)) {
+                    is SafUploadResult.Success -> viewModel.uploadFile(read.source)
+                    is SafUploadResult.Rejected -> viewModel.reportUploadProblem(read.rejection)
+                }
+            }
+        }
+    }
 
     // Poll only while the screen is started; this stops when the app goes to the background.
     LaunchedEffect(lifecycleOwner, viewModel) {
@@ -111,6 +137,7 @@ fun ConversationDetailRoute(
         onSend = viewModel::sendMessage,
         onRetry = viewModel::retry,
         onBack = onBack,
+        onAttachFile = { filePicker.launch(arrayOf("*/*")) },
         modifier = modifier,
     )
 }
@@ -122,6 +149,7 @@ fun ConversationDetailScreen(
     onSend: (String) -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
+    onAttachFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
@@ -146,6 +174,47 @@ fun ConversationDetailScreen(
         },
         bottomBar = {
             Column(modifier = Modifier.padding(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TextButton(
+                        onClick = onAttachFile,
+                        enabled = !state.isUploading,
+                        modifier = Modifier.testTag(ConversationDetailTestTags.Attach),
+                    ) {
+                        Text(stringResource(R.string.conversation_attach))
+                    }
+                    if (state.isUploading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .width(16.dp)
+                                .height(16.dp)
+                                .testTag(ConversationDetailTestTags.Uploading),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.conversation_uploading),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+                state.uploadMessage?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag(ConversationDetailTestTags.UploadStatus),
+                    )
+                }
+                state.uploadErrorMessage?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag(ConversationDetailTestTags.UploadError),
+                    )
+                }
                 state.sendErrorMessage?.let {
                     Text(
                         text = it,
@@ -308,6 +377,7 @@ private fun ConversationDetailPreview() {
             onSend = {},
             onRetry = {},
             onBack = {},
+            onAttachFile = {},
         )
     }
 }

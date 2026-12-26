@@ -11,12 +11,13 @@ import androidx.compose.runtime.setValue
 import com.rollinkxx.allhands.di.AppContainer
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailRoute
 import com.rollinkxx.allhands.ui.conversation.ConversationListRoute
+import com.rollinkxx.allhands.ui.conversation.NewConversationRoute
 import com.rollinkxx.allhands.ui.onboarding.OnboardingRoute
 import com.rollinkxx.allhands.ui.onboarding.OnboardingScreen
 import com.rollinkxx.allhands.data.secure.AuthIdentity
 import kotlinx.coroutines.launch
 
-private enum class AppRoute { Onboarding, List, Detail }
+private enum class AppRoute { Onboarding, List, Detail, New }
 
 @Composable
 fun AllHandsApp(container: AppContainer) {
@@ -28,6 +29,7 @@ fun AllHandsApp(container: AppContainer) {
     }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var identity by remember { mutableStateOf(authRepository.storedIdentity()) }
+    var listRefreshKey by rememberSaveable { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val signOut: () -> Unit = {
@@ -55,7 +57,20 @@ fun AllHandsApp(container: AppContainer) {
                 detailId = it
                 route = AppRoute.Detail
             },
+            onNewConversation = { route = AppRoute.New },
             onSignOut = signOut,
+            onSessionExpired = signOut,
+            refreshKey = listRefreshKey,
+        )
+
+        AppRoute.New -> NewConversationRoute(
+            repository = container.creationRepository,
+            onBack = { route = AppRoute.List },
+            onConversationCreated = { conversationId ->
+                detailId = conversationId
+                listRefreshKey += 1
+                route = AppRoute.Detail
+            },
             onSessionExpired = signOut,
         )
 
@@ -65,6 +80,7 @@ fun AllHandsApp(container: AppContainer) {
                 ConversationDetailRoute(
                     conversationId = currentId,
                     repository = container.conversationRepository,
+                    filesRepository = container.filesRepository,
                     onBack = {
                         detailId = null
                         route = AppRoute.List

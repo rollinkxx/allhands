@@ -53,6 +53,7 @@ object ConversationListTestTags {
     const val Search = "conversation_list_search"
     const val Retry = "conversation_list_retry"
     const val SignOut = "conversation_list_sign_out"
+    const val NewConversation = "conversation_list_new"
     const val Empty = "conversation_list_empty"
     const val Error = "conversation_list_error"
     const val Loading = "conversation_list_loading"
@@ -66,10 +67,12 @@ fun ConversationListRoute(
     repository: ConversationRepository,
     identity: AuthIdentity?,
     onOpenConversation: (String) -> Unit,
+    onNewConversation: () -> Unit,
     onSignOut: () -> Unit,
     onSessionExpired: () -> Unit,
     modifier: Modifier = Modifier,
     searchDebounceMillis: Long = 300L,
+    refreshKey: Int = 0,
     viewModel: ConversationListViewModel = viewModel(
         factory = viewModelFactory {
             initializer { ConversationListViewModel(repository, searchDebounceMillis = searchDebounceMillis) }
@@ -79,6 +82,9 @@ fun ConversationListRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { viewModel.start() }
+    LaunchedEffect(refreshKey) {
+        if (refreshKey > 0) viewModel.refresh(isPullToRefresh = true)
+    }
     LaunchedEffect(state.sessionExpired) {
         if (state.sessionExpired) onSessionExpired()
     }
@@ -91,6 +97,7 @@ fun ConversationListRoute(
         onRetry = viewModel::retry,
         onLoadMore = viewModel::loadMore,
         onOpenConversation = onOpenConversation,
+        onNewConversation = onNewConversation,
         onSignOut = onSignOut,
         modifier = modifier,
     )
@@ -106,6 +113,7 @@ fun ConversationListScreen(
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onOpenConversation: (String) -> Unit,
+    onNewConversation: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -125,6 +133,12 @@ fun ConversationListScreen(
                     }
                 },
                 actions = {
+                    TextButton(
+                        onClick = onNewConversation,
+                        modifier = Modifier.testTag(ConversationListTestTags.NewConversation),
+                    ) {
+                        Text(stringResource(R.string.conversations_new))
+                    }
                     TextButton(
                         onClick = onSignOut,
                         modifier = Modifier.testTag(ConversationListTestTags.SignOut),
@@ -346,6 +360,7 @@ private fun ConversationListPreview() {
             onRetry = {},
             onLoadMore = {},
             onOpenConversation = {},
+            onNewConversation = {},
             onSignOut = {},
         )
     }

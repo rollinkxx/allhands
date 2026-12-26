@@ -24,6 +24,22 @@
     <string name="conversations_status">sandbox %1$s · exec %2$s</string>
     <string name="conversations_updated">Updated %1$s</string>
     <string name="conversations_no_repository">No repository selected</string>
+    <string name="conversations_new">New</string>
+
+    <!-- New conversation -->
+    <string name="new_conversation_title">New conversation</string>
+    <string name="new_conversation_instruction_label">Instruction</string>
+    <string name="new_conversation_instruction_hint">Describe the task for the agent</string>
+    <string name="new_conversation_repository_label">Repository (owner/name)</string>
+    <string name="new_conversation_repository_hint">rollinkxx/allhands</string>
+    <string name="new_conversation_branch_label">Branch (optional)</string>
+    <string name="new_conversation_branch_hint">main</string>
+    <string name="new_conversation_name_label">Title (optional)</string>
+    <string name="new_conversation_name_hint">Shown in the conversation list</string>
+    <string name="new_conversation_start">Start conversation</string>
+    <string name="new_conversation_starting">Starting…</string>
+    <string name="new_conversation_progress_hint">Preparing the sandbox can take a minute. Progress is polled from the start task.</string>
+    <string name="new_conversation_no_auto_retry">The start request is not retried automatically. Check the conversation list before trying again.</string>
 
     <!-- Conversation detail -->
     <string name="conversation_detail_title">Conversation</string>
@@ -34,4 +50,6 @@
     <string name="conversation_send_hint">Send a follow-up</string>
     <string name="conversation_send">Send</string>
     <string name="conversation_sending">Sending…</string>
+    <string name="conversation_attach">Attach file</string>
+    <string name="conversation_uploading">Uploading…</string>
 </resources>

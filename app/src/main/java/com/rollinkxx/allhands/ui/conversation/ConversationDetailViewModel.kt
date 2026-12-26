@@ -2,10 +2,15 @@ package com.rollinkxx.allhands.ui.conversation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.OpenHandsApi
 import com.rollinkxx.allhands.data.api.model.ConversationEvent
+import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
+import com.rollinkxx.allhands.data.upload.UploadRejection
+import com.rollinkxx.allhands.data.upload.UploadSource
+import com.rollinkxx.allhands.data.upload.toLocalFailure
 import com.rollinkxx.allhands.ui.requiresReauthentication
 import com.rollinkxx.allhands.ui.toUserMessage
 import kotlinx.coroutines.Job
@@ -24,12 +29,16 @@ data class ConversationDetailUiState(
     val errorMessage: String? = null,
     val isSending: Boolean = false,
     val sendErrorMessage: String? = null,
+    val isUploading: Boolean = false,
+    val uploadMessage: String? = null,
+    val uploadErrorMessage: String? = null,
     val sessionExpired: Boolean = false,
 )
 
 class ConversationDetailViewModel(
     conversationId: String,
     private val repository: ConversationRepository,
+    private val filesRepository: ConversationFilesRepository,
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MILLIS,
     private val eventsPerPage: Int = OpenHandsApi.DEFAULT_LIMIT,
 ) : ViewModel() {
@@ -84,6 +93,44 @@ class ConversationDetailViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun uploadFile(source: UploadSource) {
+        if (_uiState.value.isUploading) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isUploading = true, uploadMessage = null, uploadErrorMessage = null)
+            }
+            when (val result = filesRepository.uploadFile(conversationId, source)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(
+                        isUploading = false,
+                        uploadMessage = "Uploaded ${source.fileName}.",
+                        uploadErrorMessage = null,
+                    )
+                }
+
+                is ApiResult.Failure -> _uiState.update {
+                    it.copy(
+                        isUploading = false,
+                        uploadMessage = null,
+                        uploadErrorMessage = result.error.toUserMessage(),
+                        sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Reports a file that was rejected before any upload started (size, name, readability). */
+    fun reportUploadProblem(rejection: UploadRejection) {
+        _uiState.update {
+            it.copy(
+                isUploading = false,
+                uploadMessage = null,
+                uploadErrorMessage = ApiError.Local(rejection.toLocalFailure()).toUserMessage(),
+            )
         }
     }
 

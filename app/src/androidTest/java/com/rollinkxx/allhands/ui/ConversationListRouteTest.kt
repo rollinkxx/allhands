@@ -37,6 +37,7 @@ class ConversationListRouteTest {
                 ConversationListRoute(
                     repository = repository,
                     identity = AuthIdentity(email = "dev@example.com"),
+                    onNewConversation = {},
                     onOpenConversation = {},
                     onSignOut = {},
                     onSessionExpired = {},

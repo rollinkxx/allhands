@@ -5,14 +5,19 @@ import com.rollinkxx.allhands.data.api.OpenHandsApi
 import com.rollinkxx.allhands.data.api.OpenHandsApiClient
 import com.rollinkxx.allhands.data.api.OpenHandsJson
 import com.rollinkxx.allhands.data.repository.AuthRepository
+import com.rollinkxx.allhands.data.repository.ConversationCreationRepository
+import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.repository.DefaultAuthRepository
+import com.rollinkxx.allhands.data.repository.DefaultConversationCreationRepository
+import com.rollinkxx.allhands.data.repository.DefaultConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.DefaultConversationRepository
 import com.rollinkxx.allhands.data.secure.ApiKeyStore
 import com.rollinkxx.allhands.data.secure.AndroidKeystoreSecretCipher
 import com.rollinkxx.allhands.data.secure.EncryptedApiKeyStore
 import com.rollinkxx.allhands.data.secure.SecretCipher
 import com.rollinkxx.allhands.data.secure.SharedPreferencesKeyValueStore
+import com.rollinkxx.allhands.data.upload.OkHttpAgentServerApi
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -37,6 +42,13 @@ class AppContainer(
     val authRepository: AuthRepository = DefaultAuthRepository(apiKeyStore, clientFactory)
     val conversationRepository: ConversationRepository =
         DefaultConversationRepository(authRepository, clientFactory)
+    val creationRepository: ConversationCreationRepository =
+        DefaultConversationCreationRepository(authRepository, clientFactory)
+    val filesRepository: ConversationFilesRepository = DefaultConversationFilesRepository(
+        authRepository = authRepository,
+        clientFactory = clientFactory,
+        agentServerApi = OkHttpAgentServerApi(),
+    )
 
     companion object {
         const val PREFS_NAME = "allhands_secure"
