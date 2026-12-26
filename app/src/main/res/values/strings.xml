@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">All Hands</string>
+    <string name="onboarding_title">Connect to OpenHands Cloud</string>
+    <string name="onboarding_subtitle">All Hands talks to app.all-hands.dev over HTTPS. Paste a personal API key to continue. The key is kept in memory only for this phase.</string>
+    <string name="onboarding_api_key_label">OpenHands API key</string>
+    <string name="onboarding_api_key_hint">Paste your API key</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_footer">Phase 1–2: data layer only. Conversation UI arrives in a later phase.</string>
+</resources>
