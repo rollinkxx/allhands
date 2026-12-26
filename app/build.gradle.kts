@@ -27,6 +27,7 @@ kotlin {
 android {
     namespace = "com.rollinkxx.allhands"
     compileSdk = 36
+    testBuildType = "release"
 
     defaultConfig {
         applicationId = "com.rollinkxx.allhands"
@@ -103,6 +104,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp)
+    testImplementation(libs.okhttp.mockwebserver)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)
