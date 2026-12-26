@@ -11,6 +11,7 @@ interface OpenHandsApi {
     suspend fun searchAppConversations(
         limit: Int = DEFAULT_LIMIT,
         pageId: String? = null,
+        titleQuery: String? = null,
     ): ApiResult<AppConversationPage>
 
     suspend fun getAppConversations(ids: List<String>): ApiResult<List<AppConversation>>
@@ -19,6 +20,11 @@ interface OpenHandsApi {
         conversationId: String,
         limit: Int = DEFAULT_LIMIT,
     ): ApiResult<ConversationEventPage>
+
+    suspend fun sendMessage(
+        conversationId: String,
+        text: String,
+    ): ApiResult<Unit>
 
     companion object {
         const val DEFAULT_LIMIT = 20

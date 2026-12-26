@@ -97,6 +97,8 @@ jobs:
 
       - name: Run instrumented tests on emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OPENHANDS_TEST_API_KEY: ${{ secrets.OPENHANDS_TEST_API_KEY }}
         with:
           api-level: ${{ matrix.api-level }}
           arch: ${{ matrix.arch }}
@@ -111,7 +113,39 @@ jobs:
             -noaudio
             -no-boot-anim
             -camera-back none
-          script: ./gradlew connectedDebugAndroidTest --stacktrace --console=plain
+          script: >-
+            ./gradlew connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.openhandsTestApiKey="$OPENHANDS_TEST_API_KEY"
+            --stacktrace --console=plain
+
+      - name: Show live API smoke test result
+        if: always()
+        run: |
+          echo "== LiveApiSmokeTest result =="
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          found = False
+          for path in glob.glob("app/build/outputs/androidTest-results/**/*.xml", recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for case in root.iter("testcase"):
+                  haystack = f"{case.get('classname') or ''}.{case.get('name') or ''}"
+                  if "LiveApiSmokeTest" not in haystack and "liveReadOnlySmoke" not in haystack:
+                      continue
+                  found = True
+                  skipped = case.find("skipped")
+                  failed = case.find("failure") is not None or case.find("error") is not None
+                  status = "SKIPPED" if skipped is not None else ("FAILED" if failed else "EXECUTED")
+                  print(f"{haystack} -> {status}")
+                  if skipped is not None:
+                      print(f"skip reason: {skipped.get('message')}")
+          if not found:
+              print("RESULT: LiveApiSmokeTest result XML not found")
+          PY
 
       - name: Upload instrumented test reports
         if: always()

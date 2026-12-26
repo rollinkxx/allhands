@@ -1,0 +1,200 @@
+package com.rollinkxx.allhands.testing
+
+import com.rollinkxx.allhands.data.api.ApiResult
+import com.rollinkxx.allhands.data.api.OpenHandsApi
+import com.rollinkxx.allhands.data.api.model.AppConversation
+import com.rollinkxx.allhands.data.api.model.AppConversationPage
+import com.rollinkxx.allhands.data.api.model.ConversationEvent
+import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.data.api.model.LlmMessage
+import com.rollinkxx.allhands.data.api.model.MessageContentPart
+import com.rollinkxx.allhands.data.api.model.Observation
+import com.rollinkxx.allhands.data.api.model.User
+import com.rollinkxx.allhands.data.repository.AuthRepository
+import com.rollinkxx.allhands.data.repository.ConversationRepository
+import com.rollinkxx.allhands.data.repository.SignInOutcome
+import com.rollinkxx.allhands.data.secure.ApiKeyStore
+import com.rollinkxx.allhands.data.secure.AuthIdentity
+import com.rollinkxx.allhands.data.secure.KeyValueStore
+import com.rollinkxx.allhands.data.secure.SecretCipher
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** JVM AES-GCM cipher so storage logic can be exercised without an Android device. */
+class JvmAesGcmSecretCipher : SecretCipher {
+    private var key: SecretKey? = null
+
+    private fun key(): SecretKey = key ?: KeyGenerator.getInstance("AES")
+        .apply { init(256) }
+        .generateKey()
+        .also { key = it }
+
+    override fun encrypt(plaintext: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        return cipher.iv + cipher.doFinal(plaintext)
+    }
+
+    override fun decrypt(payload: ByteArray): ByteArray {
+        val iv = payload.copyOfRange(0, IV_SIZE)
+        val ciphertext = payload.copyOfRange(IV_SIZE, payload.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        return cipher.doFinal(ciphertext)
+    }
+
+    override fun reset() {
+        key = null
+    }
+
+    private companion object {
+        const val IV_SIZE = 12
+    }
+}
+
+class InMemoryKeyValueStore : KeyValueStore {
+    val values = mutableMapOf<String, String>()
+
+    override fun getString(key: String): String? = values[key]
+
+    override fun putString(key: String, value: String) {
+        values[key] = value
+    }
+
+    override fun remove(key: String) {
+        values.remove(key)
+    }
+
+    override fun clear() {
+        values.clear()
+    }
+}
+
+class FakeApiKeyStore : ApiKeyStore {
+    var apiKey: String? = null
+    var identity: AuthIdentity? = null
+    var cleared = false
+
+    override fun save(apiKey: String, identity: AuthIdentity) {
+        this.apiKey = apiKey
+        this.identity = identity
+    }
+
+    override fun loadApiKey(): String? = apiKey
+
+    override fun loadIdentity(): AuthIdentity? = identity
+
+    override fun clear() {
+        apiKey = null
+        identity = null
+        cleared = true
+    }
+}
+
+class FakeAuthRepository(var apiKey: String? = null) : AuthRepository {
+    override fun storedIdentity(): AuthIdentity? = null
+    override fun storedApiKey(): String? = apiKey
+    override suspend fun signIn(rawApiKey: String): SignInOutcome = SignInOutcome.EmptyKey
+    override suspend fun signOut() {
+        apiKey = null
+    }
+}
+
+data class SearchCall(val titleQuery: String?, val pageId: String?, val limit: Int)
+
+class FakeOpenHandsApi : OpenHandsApi {
+    var userResult: ApiResult<User> = ApiResult.Success(User(id = "user_1", email = "dev@example.com"))
+    var searchResult: ApiResult<AppConversationPage> = ApiResult.Success(AppConversationPage())
+    var eventsResult: ApiResult<ConversationEventPage> = ApiResult.Success(ConversationEventPage())
+    var sendResult: ApiResult<Unit> = ApiResult.Success(Unit)
+
+    val searchCalls = mutableListOf<SearchCall>()
+    val sendCalls = mutableListOf<Pair<String, String>>()
+
+    override suspend fun currentUser(): ApiResult<User> = userResult
+
+    override suspend fun searchAppConversations(
+        limit: Int,
+        pageId: String?,
+        titleQuery: String?,
+    ): ApiResult<AppConversationPage> {
+        searchCalls += SearchCall(titleQuery, pageId, limit)
+        return searchResult
+    }
+
+    override suspend fun getAppConversations(ids: List<String>): ApiResult<List<AppConversation>> =
+        ApiResult.Success(emptyList())
+
+    override suspend fun searchConversationEvents(
+        conversationId: String,
+        limit: Int,
+    ): ApiResult<ConversationEventPage> = eventsResult
+
+    override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> {
+        sendCalls += conversationId to text
+        return sendResult
+    }
+}
+
+class FakeConversationRepository : ConversationRepository {
+    var searchHandler: suspend (String?, String?, Int) -> ApiResult<AppConversationPage> =
+        { _, _, _ -> ApiResult.Success(AppConversationPage()) }
+    var eventsHandler: suspend (String, Int) -> ApiResult<ConversationEventPage> =
+        { _, _ -> ApiResult.Success(ConversationEventPage()) }
+    var sendHandler: suspend (String, String) -> ApiResult<Unit> = { _, _ -> ApiResult.Success(Unit) }
+
+    val searchCalls = mutableListOf<SearchCall>()
+    val eventCalls = mutableListOf<Pair<String, Int>>()
+    val sendCalls = mutableListOf<Pair<String, String>>()
+
+    override suspend fun searchConversations(
+        titleQuery: String?,
+        pageId: String?,
+        limit: Int,
+    ): ApiResult<AppConversationPage> {
+        searchCalls += SearchCall(titleQuery, pageId, limit)
+        return searchHandler(titleQuery, pageId, limit)
+    }
+
+    override suspend fun loadEvents(
+        conversationId: String,
+        limit: Int,
+    ): ApiResult<ConversationEventPage> {
+        eventCalls += conversationId to limit
+        return eventsHandler(conversationId, limit)
+    }
+
+    override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> {
+        sendCalls += conversationId to text
+        return sendHandler(conversationId, text)
+    }
+}
+
+fun conversation(id: String, title: String? = "Conversation $id") = AppConversation(
+    id = id,
+    title = title,
+    selectedRepository = "rollinkxx/allhands",
+    selectedBranch = "feat/android-greenfield",
+    sandboxStatus = "RUNNING",
+    executionStatus = "idle",
+    updatedAt = "2026-12-26T10:00:00Z",
+)
+
+fun messageEvent(id: String, role: String, text: String, timestamp: String) = ConversationEvent(
+    id = id,
+    kind = "MessageEvent",
+    source = if (role == "user") "user" else "agent",
+    timestamp = timestamp,
+    llmMessage = LlmMessage(role = role, content = listOf(MessageContentPart("text", text))),
+)
+
+fun observationEvent(id: String, text: String, timestamp: String) = ConversationEvent(
+    id = id,
+    kind = "ObservationEvent",
+    source = "environment",
+    timestamp = timestamp,
+    toolName = "terminal",
+    observation = Observation(content = listOf(MessageContentPart("text", text))),
+)

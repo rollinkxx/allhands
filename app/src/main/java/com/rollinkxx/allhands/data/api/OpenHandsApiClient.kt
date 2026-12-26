@@ -10,14 +10,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
 class OpenHandsApiClient(
@@ -33,11 +36,14 @@ class OpenHandsApiClient(
     override suspend fun searchAppConversations(
         limit: Int,
         pageId: String?,
+        titleQuery: String?,
     ): ApiResult<AppConversationPage> =
         get(
             url("api/v1/app-conversations/search") {
                 addQueryParameter("limit", limit.toString())
                 if (pageId != null) addQueryParameter("page_id", pageId)
+                val title = titleQuery?.trim()
+                if (!title.isNullOrEmpty()) addQueryParameter("title__contains", title)
             },
             AppConversationPage.serializer(),
         )
@@ -68,6 +74,24 @@ class OpenHandsApiClient(
                 .build(),
             ConversationEventPage.serializer(),
         )
+
+    override suspend fun sendMessage(
+        conversationId: String,
+        text: String,
+    ): ApiResult<Unit> {
+        val body = json.encodeToString(
+            SendMessageRequest.serializer(),
+            SendMessageRequest(content = listOf(TextPart(type = "text", text = text))),
+        )
+        return post(
+            baseUrl.newBuilder()
+                .addPathSegments("api/v1/app-conversations")
+                .addPathSegment(conversationId)
+                .addPathSegments("send-message")
+                .build(),
+            body,
+        )
+    }
 
     private fun url(path: String, configure: HttpUrl.Builder.() -> Unit = {}): HttpUrl =
         baseUrl.newBuilder()
@@ -101,6 +125,28 @@ class OpenHandsApiClient(
             }
         }
 
+    private suspend fun post(url: HttpUrl, body: String): ApiResult<Unit> =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $apiKey")
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .post(body.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            try {
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        ApiResult.Failure(apiErrorForStatus(response.code, response.retryAfterSeconds()))
+                    } else {
+                        ApiResult.Success(Unit)
+                    }
+                }
+            } catch (io: IOException) {
+                ApiResult.Failure(ApiError.Network(io))
+            }
+        }
+
     private fun <T> decodeBody(decode: (String) -> T, body: String): ApiResult<T> = try {
         ApiResult.Success(decode(body))
     } catch (serialization: SerializationException) {
@@ -109,6 +155,7 @@ class OpenHandsApiClient(
 
     companion object {
         const val DEFAULT_BASE_URL = "https://app.all-hands.dev"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -123,9 +170,16 @@ internal fun apiErrorForStatus(statusCode: Int, retryAfterSeconds: Long?): ApiEr
     statusCode == 403 -> ApiError.Forbidden
     statusCode == 404 -> ApiError.NotFound
     statusCode == 409 -> ApiError.Conflict
+    statusCode == 410 -> ApiError.Gone
     statusCode == 429 -> ApiError.RateLimited(retryAfterSeconds)
     statusCode in 500..599 -> ApiError.Server(statusCode)
     else -> ApiError.UnexpectedStatus(statusCode)
 }
 
 private fun Response.retryAfterSeconds(): Long? = header("Retry-After")?.trim()?.toLongOrNull()
+
+@Serializable
+private data class SendMessageRequest(val content: List<TextPart>)
+
+@Serializable
+private data class TextPart(val type: String, val text: String)

@@ -98,6 +98,54 @@ class OpenHandsApiClientTest {
     }
 
     @Test
+    fun `searchAppConversations sends title filter when provided`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"items":[],"next_page_id":null}"""))
+
+        val result = api().searchAppConversations(limit = 5, titleQuery = "  android  ")
+
+        assertTrue(result is ApiResult.Success)
+        val request = server.takeRequest()
+        assertEquals("android", request.url.queryParameter("title__contains"))
+    }
+
+    @Test
+    fun `searchAppConversations omits blank title filter`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"items":[]}"""))
+
+        api().searchAppConversations(limit = 5, titleQuery = "   ")
+
+        assertNull(server.takeRequest().url.queryParameter("title__contains"))
+    }
+
+    @Test
+    fun `sendMessage posts the documented text body`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"success":true,"sandbox_status":"RUNNING"}"""))
+
+        val result = api().sendMessage(conversationId = "conv-1", text = "hello there")
+
+        assertTrue(result is ApiResult.Success)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/app-conversations/conv-1/send-message", request.url.encodedPath)
+        assertEquals("Bearer $API_KEY", request.headers["Authorization"])
+        assertEquals("application/json; charset=utf-8", request.headers["Content-Type"])
+        assertEquals(
+            """{"content":[{"type":"text","text":"hello there"}]}""",
+            request.body?.utf8(),
+        )
+    }
+
+    @Test
+    fun `sendMessage maps gone and conflict without retrying`() = runTest {
+        server.enqueue(MockResponse(code = 409, body = """{"detail":"finished"}"""))
+        server.enqueue(MockResponse(code = 410, body = """{"detail":"deleted"}"""))
+
+        assertEquals(ApiResult.Failure(ApiError.Conflict), api().sendMessage("conv-1", "x"))
+        assertEquals(ApiResult.Failure(ApiError.Gone), api().sendMessage("conv-1", "x"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun `getAppConversations sends ids and accepts items wrapper`() = runTest {
         server.enqueue(MockResponse(code = 200, body = """{"items":[{"id":"conv_a"},{"id":"conv_b"}]}"""))
 
