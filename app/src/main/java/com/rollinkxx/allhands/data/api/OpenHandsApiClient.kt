@@ -68,6 +68,7 @@ class OpenHandsApiClient(
     override suspend fun searchConversationEvents(
         conversationId: String,
         limit: Int,
+        pageId: String?,
     ): ApiResult<ConversationEventPage> =
         get(
             baseUrl.newBuilder()
@@ -75,6 +76,7 @@ class OpenHandsApiClient(
                 .addPathSegment(conversationId)
                 .addPathSegments("events/search")
                 .addQueryParameter("limit", limit.toString())
+                .apply { pageId?.takeIf { it.isNotBlank() }?.let { addQueryParameter("page_id", it) } }
                 .build(),
             ConversationEventPage.serializer(),
         )

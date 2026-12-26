@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="chat_new_messages">
+        <item quantity="one">%1$d new</item>
+        <item quantity="other">%1$d new</item>
+    </plurals>
+    <plurals name="chat_open_group">
+        <item quantity="one">open %1$d step</item>
+        <item quantity="other">open %1$d steps</item>
+    </plurals>
+    <plurals name="chat_hide_group">
+        <item quantity="one">hide %1$d step</item>
+        <item quantity="other">hide %1$d steps</item>
+    </plurals>
+</resources>

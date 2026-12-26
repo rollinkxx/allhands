@@ -33,7 +33,11 @@ class FakeConversationRepository : ConversationRepository {
     override suspend fun loadEvents(
         conversationId: String,
         limit: Int,
+        pageId: String?,
     ): ApiResult<ConversationEventPage> = eventsResult
+
+    override suspend fun getConversation(conversationId: String): ApiResult<AppConversation> =
+        ApiResult.Success(conversation(conversationId, "Build the Android app"))
 
     override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> {
         sendCalls += conversationId to text

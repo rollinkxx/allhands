@@ -4,6 +4,7 @@ import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.OpenHandsApi
 import com.rollinkxx.allhands.data.api.OpenHandsApiClient
+import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.AppConversationPage
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
 
@@ -18,7 +19,11 @@ interface ConversationRepository {
     suspend fun loadEvents(
         conversationId: String,
         limit: Int = OpenHandsApi.DEFAULT_LIMIT,
+        pageId: String? = null,
     ): ApiResult<ConversationEventPage>
+
+    /** Conversation metadata (title, sandbox and execution status) for the detail header. */
+    suspend fun getConversation(conversationId: String): ApiResult<AppConversation>
 
     suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit>
 }
@@ -39,9 +44,20 @@ class DefaultConversationRepository(
     override suspend fun loadEvents(
         conversationId: String,
         limit: Int,
+        pageId: String?,
     ): ApiResult<ConversationEventPage> = withClient { client ->
-        client.searchConversationEvents(conversationId = conversationId, limit = limit)
+        client.searchConversationEvents(conversationId = conversationId, limit = limit, pageId = pageId)
     }
+
+    override suspend fun getConversation(conversationId: String): ApiResult<AppConversation> =
+        withClient { client ->
+            when (val result = client.getAppConversations(listOf(conversationId))) {
+                is ApiResult.Failure -> result
+                is ApiResult.Success -> result.value.firstOrNull { it.id == conversationId }
+                    ?.let { ApiResult.Success(it) }
+                    ?: ApiResult.Failure(ApiError.NotFound)
+            }
+        }
 
     override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> =
         withClient { client -> client.sendMessage(conversationId = conversationId, text = text) }

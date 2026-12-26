@@ -145,6 +145,7 @@ class FakeOpenHandsApi : OpenHandsApi {
     override suspend fun searchConversationEvents(
         conversationId: String,
         limit: Int,
+        pageId: String?,
     ): ApiResult<ConversationEventPage> = eventsResult
 
     override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> {
@@ -171,10 +172,14 @@ class FakeConversationRepository : ConversationRepository {
     var eventsHandler: suspend (String, Int) -> ApiResult<ConversationEventPage> =
         { _, _ -> ApiResult.Success(ConversationEventPage()) }
     var sendHandler: suspend (String, String) -> ApiResult<Unit> = { _, _ -> ApiResult.Success(Unit) }
+    var conversationHandler: suspend (String) -> ApiResult<AppConversation> =
+        { id -> ApiResult.Success(conversation(id)) }
 
     val searchCalls = mutableListOf<SearchCall>()
     val eventCalls = mutableListOf<Pair<String, Int>>()
+    val eventPageCalls = mutableListOf<String?>()
     val sendCalls = mutableListOf<Pair<String, String>>()
+    val conversationCalls = mutableListOf<String>()
 
     override suspend fun searchConversations(
         titleQuery: String?,
@@ -188,9 +193,16 @@ class FakeConversationRepository : ConversationRepository {
     override suspend fun loadEvents(
         conversationId: String,
         limit: Int,
+        pageId: String?,
     ): ApiResult<ConversationEventPage> {
         eventCalls += conversationId to limit
+        eventPageCalls += pageId
         return eventsHandler(conversationId, limit)
+    }
+
+    override suspend fun getConversation(conversationId: String): ApiResult<AppConversation> {
+        conversationCalls += conversationId
+        return conversationHandler(conversationId)
     }
 
     override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> {

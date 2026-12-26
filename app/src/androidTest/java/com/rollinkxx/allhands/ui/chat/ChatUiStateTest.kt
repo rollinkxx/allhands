@@ -1,0 +1,392 @@
+package com.rollinkxx.allhands.ui.chat
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.rollinkxx.allhands.data.api.ApiError
+import com.rollinkxx.allhands.data.api.ApiResult
+import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.testing.FakeConversationFilesRepository
+import com.rollinkxx.allhands.testing.FakeConversationRepository
+import com.rollinkxx.allhands.testing.actionEvent
+import com.rollinkxx.allhands.testing.observationEvent
+import com.rollinkxx.allhands.testing.userMessage
+import com.rollinkxx.allhands.ui.conversation.ChatEntry
+import com.rollinkxx.allhands.ui.conversation.ChatEntryKind
+import com.rollinkxx.allhands.ui.conversation.ChatRows
+import com.rollinkxx.allhands.ui.conversation.ChatSender
+import com.rollinkxx.allhands.ui.conversation.ConversationDetailRoute
+import com.rollinkxx.allhands.ui.conversation.ConversationDetailScreen
+import com.rollinkxx.allhands.ui.conversation.ConversationDetailTestTags
+import com.rollinkxx.allhands.ui.conversation.ConversationDetailUiState
+import com.rollinkxx.allhands.ui.conversation.EntryState
+import com.rollinkxx.allhands.ui.theme.AllHandsTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Device tests for the chat surface. Every assertion is about a final state, never a frame: a row
+ * exists, a count changed, a status text is shown.
+ */
+@RunWith(AndroidJUnit4::class)
+class ChatUiStateTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val context: Context
+        get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun showScreen(
+        state: ConversationDetailUiState,
+        darkTheme: Boolean = false,
+        fontScale: Float = 1f,
+        rtl: Boolean = false,
+        onNewMessagesSeen: () -> Unit = {},
+    ) {
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            ) {
+                AllHandsTheme(darkTheme = darkTheme, animationsEnabled = false) {
+                    ConversationDetailScreen(
+                        state = state,
+                        onSend = {},
+                        onRetry = {},
+                        onBack = {},
+                        onAttachFile = {},
+                        onNewMessagesSeen = onNewMessagesSeen,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun stateWith(vararg entries: ChatEntry) = ConversationDetailUiState(
+        conversationId = "conv_1",
+        title = "Build the Android app",
+        sandboxStatus = "RUNNING",
+        executionStatus = "running",
+        isLoading = false,
+        entries = entries.toList(),
+        rows = ChatRows.build(entries.toList()),
+        totalEntries = entries.size,
+    )
+
+    private fun userEntry(id: String, text: String, state: EntryState = EntryState.SENT) = ChatEntry(
+        id = id,
+        kind = ChatEntryKind.USER,
+        label = "You",
+        body = text,
+        timestamp = "2026-12-26T10:00:00Z",
+        sender = ChatSender.USER,
+        state = state,
+    )
+
+    private fun assistantEntry(id: String, text: String) = ChatEntry(
+        id = id,
+        kind = ChatEntryKind.ASSISTANT,
+        label = "Assistant",
+        body = text,
+        timestamp = "2026-12-26T10:00:05Z",
+        sender = ChatSender.AGENT,
+    )
+
+    private fun plainEntry(id: String, kind: ChatEntryKind, body: String) = ChatEntry(
+        id = id,
+        kind = kind,
+        label = "terminal",
+        body = body,
+        timestamp = "2026-12-26T10:00:10Z",
+    )
+
+    @Test
+    fun darkThemeRendersAssistantCardAndUserBubble() {
+        showScreen(
+            stateWith(userEntry("u1", "Build the list screen"), assistantEntry("a1", "On it.")),
+            darkTheme = true,
+        )
+        waitForTag(ConversationDetailTestTags.entry("u1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("u1")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("a1")).assertIsDisplayed()
+    }
+
+    @Test
+    fun lightThemeShowsTheSameContent() {
+        showScreen(stateWith(userEntry("u1", "hello light")), darkTheme = false)
+        waitForTag(ConversationDetailTestTags.entry("u1"))
+        composeRule.onNodeWithText("hello light").assertIsDisplayed()
+    }
+
+    @Test
+    fun fontScaleTwoKeepsInputAndSendVisible() {
+        showScreen(stateWith(userEntry("u1", "scaled text")), fontScale = 2f)
+        waitForTag(ConversationDetailTestTags.Send)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Send).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("u1")).assertIsDisplayed()
+    }
+
+    @Test
+    fun fontScaleOnePointThreeKeepsListAndComposerUsable() {
+        showScreen(stateWith(userEntry("u1", "scaled text")), fontScale = 1.3f)
+        waitForTag(ConversationDetailTestTags.EventList)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Attach).assertIsDisplayed()
+    }
+
+    @Test
+    fun rightToLeftStillRendersMessagesAndComposer() {
+        showScreen(stateWith(userEntry("u1", "rtl message")), rtl = true)
+        waitForTag(ConversationDetailTestTags.entry("u1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("u1")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Send).assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyConversationShowsItsOwnState() {
+        showScreen(
+            ConversationDetailUiState(
+                conversationId = "conv_1",
+                isLoading = false,
+                rows = emptyList(),
+                entries = emptyList(),
+            ),
+        )
+        waitForTag(ConversationDetailTestTags.Empty)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Empty).assertIsDisplayed()
+    }
+
+    @Test
+    fun unauthorizedShowsErrorAndSessionCallback() {
+        var expired = false
+        val repository = FakeConversationRepository().apply {
+            eventsResult = ApiResult.Failure(ApiError.Unauthorized)
+        }
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailRoute(
+                    conversationId = "conv_1",
+                    repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
+                    onBack = {},
+                    onSessionExpired = { expired = true },
+                    pollIntervalMillis = 60_000,
+                )
+            }
+        }
+        waitForTag(ConversationDetailTestTags.Error)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Error).assertIsDisplayed()
+        composeRule.waitUntil(5_000) { expired }
+        assertTrue(expired)
+    }
+
+    @Test
+    fun rateLimitShowsTheRetryAfterMessage() {
+        val repository = FakeConversationRepository().apply {
+            eventsResult = ApiResult.Failure(ApiError.RateLimited(retryAfterSeconds = 7))
+        }
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailRoute(
+                    conversationId = "conv_1",
+                    repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
+                    onBack = {},
+                    onSessionExpired = {},
+                    pollIntervalMillis = 60_000,
+                )
+            }
+        }
+        waitForTag(ConversationDetailTestTags.Error)
+        composeRule.onNodeWithText("Too many requests. Try again in 7s.").assertIsDisplayed()
+    }
+
+    @Test
+    fun twentyThousandCharacterObservationIsCut() {
+        val entries = arrayOf(plainEntry("t1", ChatEntryKind.OBSERVATION, "x".repeat(20_000)))
+        showScreen(stateWith(*entries))
+        waitForTag(ConversationDetailTestTags.entry("t1"))
+        val node = composeRule.onNodeWithTag(ConversationDetailTestTags.entryBody("t1"))
+        node.assertIsDisplayed()
+        val text = node.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
+            ?.joinToString("") { it.text }
+            .orEmpty()
+        assertTrue("expected a cut body, got ${text.length} chars", text.length in 1..2_001)
+    }
+
+    @Test
+    fun threeHundredEventsShowTheNewestWindowAndLoadEarlierRevealsOlder() {
+        val repository = FakeConversationRepository().apply {
+            eventsResult = ApiResult.Success(
+                ConversationEventPage(items = (1..300).map { index -> userMessage("u$index", "message $index") }),
+            )
+        }
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailRoute(
+                    conversationId = "conv_1",
+                    repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
+                    onBack = {},
+                    onSessionExpired = {},
+                    pollIntervalMillis = 60_000,
+                )
+            }
+        }
+        waitForTag(ConversationDetailTestTags.entry("u300"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.LoadEarlier).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.LoadEarlier).performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag(ConversationDetailTestTags.LoadEarlier)
+                .fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).performScrollToIndex(1)
+        waitForTag(ConversationDetailTestTags.entry("u1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("u1")).assertIsDisplayed()
+    }
+
+    @Test
+    fun newMessageFabShowsTheCountAndResetsWhenTapped() {
+        var seen = false
+        showScreen(
+            stateWith(userEntry("u1", "hello")).copy(newMessageCount = 3),
+            onNewMessagesSeen = { seen = true },
+        )
+        waitForTag(ConversationDetailTestTags.NewMessages)
+        composeRule.onNodeWithText("3 new").assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).performClick()
+        composeRule.waitUntil(5_000) { seen }
+    }
+
+    @Test
+    fun longPressCopiesTheMessageText() {
+        showScreen(stateWith(userEntry("u1", "copy this text")))
+        waitForTag(ConversationDetailTestTags.entry("u1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("u1"))
+            .performTouchInput { longClick() }
+        composeRule.waitUntil(5_000) { clipboardText() == "copy this text" }
+        assertEquals("copy this text", clipboardText())
+    }
+
+    private fun clipboardText(): String? {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        return clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+    }
+
+    @Test
+    fun pendingAndFailedRowsHaveVisibleStatus() {
+        showScreen(
+            stateWith(
+                userEntry("u1", "still sending", EntryState.PENDING),
+                userEntry("u2", "failed text", EntryState.FAILED).copy(failureMessage = "Network error."),
+            ),
+        )
+        waitForTag(ConversationDetailTestTags.entry("u1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.status("u1")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.retrySend("u2")).assertIsDisplayed()
+    }
+
+    @Test
+    fun draftSurvivesASavedInstanceStateRestore() {
+        val restorationTester = StateRestorationTester(composeRule)
+        restorationTester.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                Box(Modifier.testTag("host")) {
+                    ConversationDetailScreen(
+                        state = stateWith(userEntry("u1", "hello")),
+                        onSend = {},
+                        onRetry = {},
+                        onBack = {},
+                        onAttachFile = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).performTextInput("half typed")
+        composeRule.onNodeWithText("half typed").assertIsDisplayed()
+
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        waitForTag(ConversationDetailTestTags.Input)
+        composeRule.onNodeWithText("half typed").assertIsDisplayed()
+    }
+
+    @Test
+    fun toolGroupShowsCompactLinesAndAnExplicitToggle() {
+        showScreen(
+            stateWith(
+                plainEntry("t1", ChatEntryKind.ACTION, "echo one"),
+                plainEntry("t2", ChatEntryKind.OBSERVATION, "one"),
+                plainEntry("t3", ChatEntryKind.ACTION, "echo three"),
+            ),
+        )
+        waitForTag(ConversationDetailTestTags.entry("t1"))
+        composeRule.onNodeWithText("open 3 steps").assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("t1")).assertIsDisplayed()
+    }
+
+    @Test
+    fun actionAndObservationEventsFromTheRepositoryRenderAsRails() {
+        val repository = FakeConversationRepository().apply {
+            eventsResult = ApiResult.Success(
+                ConversationEventPage(
+                    items = listOf(
+                        userMessage("e1", "run the tests"),
+                        actionEvent("e2", "./gradlew test"),
+                        observationEvent("e3", "BUILD SUCCESSFUL"),
+                    ),
+                ),
+            )
+        }
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailRoute(
+                    conversationId = "conv_1",
+                    repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
+                    onBack = {},
+                    onSessionExpired = {},
+                    pollIntervalMillis = 60_000,
+                )
+            }
+        }
+        waitForTag(ConversationDetailTestTags.entry("e2"))
+        composeRule.onNodeWithText("./gradlew test").assertIsDisplayed()
+        composeRule.onNodeWithText("BUILD SUCCESSFUL").assertIsDisplayed()
+    }
+}

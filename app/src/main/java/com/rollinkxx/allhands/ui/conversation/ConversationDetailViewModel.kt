@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.OpenHandsApi
+import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
@@ -13,6 +14,7 @@ import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.data.upload.toLocalFailure
 import com.rollinkxx.allhands.ui.requiresReauthentication
 import com.rollinkxx.allhands.ui.toUserMessage
+import java.time.Instant
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +26,13 @@ import kotlinx.coroutines.launch
 
 data class ConversationDetailUiState(
     val conversationId: String,
+    val title: String? = null,
+    val sandboxStatus: String? = null,
+    val executionStatus: String? = null,
     val entries: List<ChatEntry> = emptyList(),
+    val rows: List<ChatRow> = emptyList(),
+    val totalEntries: Int = 0,
+    val windowSize: Int = ConversationDetailViewModel.DEFAULT_WINDOW_SIZE,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val isSending: Boolean = false,
@@ -33,6 +41,15 @@ data class ConversationDetailUiState(
     val uploadMessage: String? = null,
     val uploadErrorMessage: String? = null,
     val sessionExpired: Boolean = false,
+    val activity: AgentActivity = AgentActivity.Waiting,
+    val hasEarlier: Boolean = false,
+    val isLoadingEarlier: Boolean = false,
+    val earlierErrorMessage: String? = null,
+    val newMessageCount: Int = 0,
+    val expandedGroupIds: Set<String> = emptySet(),
+    val expandedToolIds: Set<String> = emptySet(),
+    val animateEntryId: String? = null,
+    val lastEventAtMillis: Long? = null,
 )
 
 class ConversationDetailViewModel(
@@ -41,15 +58,29 @@ class ConversationDetailViewModel(
     private val filesRepository: ConversationFilesRepository,
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MILLIS,
     private val eventsPerPage: Int = OpenHandsApi.DEFAULT_LIMIT,
+    private val windowStep: Int = DEFAULT_WINDOW_SIZE,
+    private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ConversationDetailUiState(conversationId = conversationId))
+    private val _uiState = MutableStateFlow(
+        ConversationDetailUiState(conversationId = conversationId, windowSize = windowStep),
+    )
     val uiState: StateFlow<ConversationDetailUiState> = _uiState.asStateFlow()
 
-    private var events: List<ConversationEvent> = emptyList()
-    private var pollJob: Job? = null
-
     val conversationId: String = conversationId
+
+    private var events: List<ConversationEvent> = emptyList()
+    private val optimistic = LinkedHashMap<String, ChatEntry>()
+    private val attachments = LinkedHashMap<String, ChatEntry>()
+    private val attachmentSources = HashMap<String, UploadSource>()
+    private var olderPageId: String? = null
+    private var window = windowStep
+    private var metadataPolls = 0
+    private var localId = 0
+    private var pollJob: Job? = null
+    private var atBottom = true
+    private var lastEventAtMillis: Long? = null
 
     /** Polls while the screen is visible. Safe to call repeatedly; duplicate calls are ignored. */
     fun startPolling() {
@@ -74,52 +105,157 @@ class ConversationDetailViewModel(
         viewModelScope.launch { refreshEvents(showLoading = true) }
     }
 
+    /** True when the newest row is visible; new rows only count as unread when it is false. */
+    fun onAtBottomChanged(isAtBottom: Boolean) {
+        atBottom = isAtBottom
+        if (isAtBottom) _uiState.update { it.copy(newMessageCount = 0) }
+    }
+
+    fun onNewMessagesSeen() {
+        atBottom = true
+        _uiState.update { it.copy(newMessageCount = 0) }
+    }
+
+    fun toggleToolGroup(groupId: String) {
+        _uiState.update { current ->
+            val expanded = if (groupId in current.expandedGroupIds) {
+                current.expandedGroupIds - groupId
+            } else {
+                current.expandedGroupIds + groupId
+            }
+            current.copy(expandedGroupIds = expanded)
+        }
+        publish()
+    }
+
+    fun toggleTool(entryId: String) {
+        _uiState.update { current ->
+            val expanded = if (entryId in current.expandedToolIds) {
+                current.expandedToolIds - entryId
+            } else {
+                current.expandedToolIds + entryId
+            }
+            current.copy(expandedToolIds = expanded)
+        }
+        publish()
+    }
+
+    /**
+     * Optimistic send: the row exists locally as pending, becomes sent when the request succeeds,
+     * and stays failed with the original text when it does not. Nothing retries on its own.
+     */
     fun sendMessage(text: String) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || _uiState.value.isSending) return
+        if (trimmed.isEmpty()) return
+        val entryId = "local-msg-${localId++}"
+        optimistic[entryId] = ChatEntry(
+            id = entryId,
+            kind = ChatEntryKind.USER,
+            label = "You",
+            body = trimmed,
+            timestamp = Instant.ofEpochMilli(nowMillis()).toString(),
+            sender = ChatSender.USER,
+            state = EntryState.PENDING,
+        )
+        publish()
+        dispatchSend(entryId)
+    }
+
+    fun retrySend(entryId: String) {
+        val entry = optimistic[entryId] ?: return
+        if (entry.state != EntryState.FAILED) return
+        optimistic[entryId] = entry.copy(state = EntryState.PENDING, failureMessage = null)
+        publish()
+        dispatchSend(entryId)
+    }
+
+    private fun dispatchSend(entryId: String) {
+        val entry = optimistic[entryId] ?: return
+        val text = entry.body.orEmpty()
         viewModelScope.launch {
             _uiState.update { it.copy(isSending = true, sendErrorMessage = null) }
-            when (val result = repository.sendMessage(conversationId, trimmed)) {
+            when (val result = repository.sendMessage(conversationId, text)) {
                 is ApiResult.Success -> {
+                    optimistic[entryId]?.let { optimistic[entryId] = it.copy(state = EntryState.SENT) }
                     _uiState.update { it.copy(isSending = false, sendErrorMessage = null) }
+                    publish()
                     refreshEvents(showLoading = false)
                 }
 
-                is ApiResult.Failure -> _uiState.update {
-                    it.copy(
-                        isSending = false,
-                        sendErrorMessage = result.error.toUserMessage(),
-                        sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                is ApiResult.Failure -> {
+                    optimistic[entryId] = entry.copy(
+                        state = EntryState.FAILED,
+                        failureMessage = result.error.toUserMessage(),
                     )
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            sendErrorMessage = result.error.toUserMessage(),
+                            sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                        )
+                    }
+                    publish()
                 }
             }
         }
     }
 
+    /** Uploads add their own chat row so the result is visible in the transcript. */
     fun uploadFile(source: UploadSource) {
         if (_uiState.value.isUploading) return
+        val entryId = "local-upload-${localId++}"
+        attachmentSources[entryId] = source
+        attachments[entryId] = attachmentEntry(entryId, source, EntryState.UPLOADING, null)
+        _uiState.update { it.copy(isUploading = true, uploadMessage = null, uploadErrorMessage = null) }
+        publish()
+        dispatchUpload(entryId)
+    }
+
+    fun retryUpload(entryId: String) {
+        val source = attachmentSources[entryId]
+        val entry = attachments[entryId]
+        if (source == null || entry == null || entry.state == EntryState.UPLOADING) return
+        attachments[entryId] = entry.copy(state = EntryState.UPLOADING, failureMessage = null)
+        _uiState.update { it.copy(isUploading = true, uploadErrorMessage = null) }
+        publish()
+        dispatchUpload(entryId)
+    }
+
+    private fun dispatchUpload(entryId: String) {
+        val source = attachmentSources[entryId] ?: return
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(isUploading = true, uploadMessage = null, uploadErrorMessage = null)
-            }
             when (val result = filesRepository.uploadFile(conversationId, source)) {
-                is ApiResult.Success -> _uiState.update {
-                    it.copy(
-                        isUploading = false,
-                        uploadMessage = "Uploaded ${source.fileName}.",
-                        uploadErrorMessage = null,
-                    )
+                is ApiResult.Success -> {
+                    attachments[entryId]?.let {
+                        attachments[entryId] = it.copy(state = EntryState.UPLOADED, failureMessage = null)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isUploading = false,
+                            uploadMessage = "Uploaded ${source.fileName}.",
+                            uploadErrorMessage = null,
+                        )
+                    }
                 }
 
-                is ApiResult.Failure -> _uiState.update {
-                    it.copy(
-                        isUploading = false,
-                        uploadMessage = null,
-                        uploadErrorMessage = result.error.toUserMessage(),
-                        sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
-                    )
+                is ApiResult.Failure -> {
+                    attachments[entryId]?.let {
+                        attachments[entryId] = it.copy(
+                            state = EntryState.FAILED,
+                            failureMessage = result.error.toUserMessage(),
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isUploading = false,
+                            uploadMessage = null,
+                            uploadErrorMessage = result.error.toUserMessage(),
+                            sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                        )
+                    }
                 }
             }
+            publish()
         }
     }
 
@@ -134,18 +270,88 @@ class ConversationDetailViewModel(
         }
     }
 
-    private suspend fun refreshEvents(showLoading: Boolean) {
-        if (showLoading) _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        when (val result = repository.loadEvents(conversationId, limit = eventsPerPage)) {
-            is ApiResult.Success -> {
-                events = mergeConversationEvents(events, result.value.items)
-                _uiState.update {
+    /** Shows 200 more rows, using merged events first and the page cursor when they run out. */
+    fun loadEarlier() {
+        val state = _uiState.value
+        if (state.isLoadingEarlier || !state.hasEarlier) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingEarlier = true, earlierErrorMessage = null) }
+            val total = totalEntryCount()
+            if (total > window) {
+                window += windowStep
+                publish(isLoadingEarlier = false)
+                return@launch
+            }
+            val cursor = olderPageId
+            if (cursor == null) {
+                publish(isLoadingEarlier = false)
+                return@launch
+            }
+            when (val result = repository.loadEvents(conversationId, limit = eventsPerPage, pageId = cursor)) {
+                is ApiResult.Success -> {
+                    val known = events.map { it.id }.toHashSet()
+                    val fresh = result.value.items.filter { it.id !in known }
+                    if (fresh.isEmpty()) {
+                        olderPageId = null
+                    } else {
+                        events = mergeConversationEvents(events, fresh)
+                        olderPageId = result.value.nextPageId
+                        window += fresh.size
+                    }
+                    publish(isLoadingEarlier = false)
+                }
+
+                is ApiResult.Failure -> _uiState.update {
                     it.copy(
-                        entries = events.toChatEntries(),
-                        isLoading = false,
-                        errorMessage = null,
+                        isLoadingEarlier = false,
+                        earlierErrorMessage = result.error.toUserMessage(),
+                        sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
                     )
                 }
+            }
+        }
+    }
+
+    private fun attachmentEntry(
+        entryId: String,
+        source: UploadSource,
+        state: EntryState,
+        failure: String?,
+    ): ChatEntry = ChatEntry(
+        id = entryId,
+        kind = ChatEntryKind.ATTACHMENT,
+        label = "Attachment",
+        body = null,
+        timestamp = Instant.ofEpochMilli(nowMillis()).toString(),
+        sender = ChatSender.USER,
+        state = state,
+        attachment = AttachmentInfo(source.fileName, source.lengthBytes),
+        failureMessage = failure,
+    )
+
+    private suspend fun refreshEvents(showLoading: Boolean) {
+        if (showLoading) _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        refreshMetadataIfDue()
+        when (val result = repository.loadEvents(conversationId, limit = eventsPerPage)) {
+            is ApiResult.Success -> {
+                val known = events.map { it.id }.toHashSet()
+                val previousEventCount = events.size
+                events = mergeConversationEvents(events, result.value.items)
+                if (olderPageId == null && previousEventCount == 0) {
+                    olderPageId = result.value.nextPageId
+                }
+                val appended = newMessageEntriesSince(known)
+                lastEventAtMillis = newestEventMillis()
+                val unread = if (atBottom) 0 else appended
+                _uiState.update { current ->
+                    current.copy(
+                        isLoading = false,
+                        errorMessage = null,
+                        newMessageCount = current.newMessageCount + unread,
+                        animateEntryId = if (appended > 0) newestEntryId() else current.animateEntryId,
+                    )
+                }
+                publish()
             }
 
             is ApiResult.Failure -> _uiState.update { current ->
@@ -162,7 +368,99 @@ class ConversationDetailViewModel(
         }
     }
 
+    private fun newMessageEntriesSince(knownIds: Set<String>): Int =
+        events.count { event ->
+            event.id !in knownIds && event.toChatEntry().kind in MESSAGE_KINDS
+        }
+
+    private fun newestEntryId(): String? = visibleEntries().lastOrNull()?.id
+
+    private fun newestEventMillis(): Long? = events.mapNotNull { parseEventInstant(it.timestamp) }
+        .maxOrNull()
+        ?.toEpochMilli()
+
+    private fun refreshMetadataIfDue() {
+        if (metadataPolls % METADATA_POLL_EVERY != 0) {
+            metadataPolls++
+            return
+        }
+        metadataPolls++
+        viewModelScope.launch {
+            when (val result = repository.getConversation(conversationId)) {
+                is ApiResult.Success -> {
+                    applyMetadata(result.value)
+                    publish()
+                }
+
+                is ApiResult.Failure -> {
+                    if (result.error.requiresReauthentication()) {
+                        _uiState.update { it.copy(sessionExpired = true) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyMetadata(conversation: AppConversation) {
+        _uiState.update {
+            it.copy(
+                title = conversation.title?.takeIf { title -> title.isNotBlank() },
+                sandboxStatus = conversation.sandboxStatus,
+                executionStatus = conversation.executionStatus,
+            )
+        }
+    }
+
+    private fun totalEntryCount(): Int =
+        events.size + optimistic.size + attachments.size
+
+    private fun visibleEntries(): List<ChatEntry> {
+        val serverEntries = events.toChatEntries()
+        val echoed = serverEntries
+            .filter { it.kind == ChatEntryKind.USER }
+            .mapNotNull { it.body?.trim() }
+            .toHashSet()
+        val iterator = optimistic.entries.iterator()
+        while (iterator.hasNext()) {
+            val local = iterator.next().value
+            if (local.state == EntryState.SENT && local.body?.trim() in echoed) iterator.remove()
+        }
+        return serverEntries + optimistic.values + attachments.values
+    }
+
+    private fun publish(isLoadingEarlier: Boolean = _uiState.value.isLoadingEarlier) {
+        val all = visibleEntries()
+        val visible = all.takeLast(window)
+        val expandedGroups = _uiState.value.expandedGroupIds
+        val expandedTools = _uiState.value.expandedToolIds
+        val rows = ChatRows.build(visible, expandedGroups, expandedTools, zone)
+        val now = nowMillis()
+        val activity = AgentActivityRules.resolve(
+            executionStatus = _uiState.value.executionStatus,
+            lastEventAtMillis = lastEventAtMillis,
+            nowMillis = now,
+        )
+        _uiState.update {
+            it.copy(
+                entries = visible,
+                rows = rows,
+                totalEntries = all.size,
+                hasEarlier = all.size > window || olderPageId != null,
+                activity = activity,
+                isLoadingEarlier = isLoadingEarlier,
+                lastEventAtMillis = lastEventAtMillis,
+            )
+        }
+    }
+
     companion object {
         const val DEFAULT_POLL_INTERVAL_MILLIS = 2_000L
+        const val DEFAULT_WINDOW_SIZE = 200
+        const val METADATA_POLL_EVERY = 10
+        private val MESSAGE_KINDS = setOf(
+            ChatEntryKind.USER,
+            ChatEntryKind.ASSISTANT,
+            ChatEntryKind.ATTACHMENT,
+        )
     }
 }

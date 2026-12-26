@@ -1,9 +1,12 @@
 package com.rollinkxx.allhands.ui.conversation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,9 +14,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,16 +30,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -46,7 +50,13 @@ import com.rollinkxx.allhands.R
 import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.secure.AuthIdentity
+import com.rollinkxx.allhands.ui.components.RepositoryAvatar
+import com.rollinkxx.allhands.ui.components.StatusChip
+import com.rollinkxx.allhands.ui.components.StatusTones
+import com.rollinkxx.allhands.ui.format.RelativeTime
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
+import com.rollinkxx.allhands.ui.theme.allHandsColors
+import java.time.Instant
 
 object ConversationListTestTags {
     const val Screen = "conversation_list_screen"
@@ -59,6 +69,10 @@ object ConversationListTestTags {
     const val Loading = "conversation_list_loading"
 
     fun row(id: String): String = "conversation_list_row_$id"
+    fun avatar(id: String): String = "conversation_list_avatar_$id"
+    fun time(id: String): String = "conversation_list_time_$id"
+    fun sandboxChip(id: String): String = "conversation_list_sandbox_$id"
+    fun executionChip(id: String): String = "conversation_list_execution_$id"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,6 +130,7 @@ fun ConversationListScreen(
     onNewConversation: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    now: Instant = Instant.now(),
 ) {
     Scaffold(
         modifier = modifier
@@ -123,30 +138,50 @@ fun ConversationListScreen(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag(ConversationListTestTags.Screen),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.conversations_title))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.conversations_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         identity?.displayLabel?.let {
-                            Text(it, style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.allHandsColors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
-                },
-                actions = {
-                    TextButton(
-                        onClick = onNewConversation,
-                        modifier = Modifier.testTag(ConversationListTestTags.NewConversation),
-                    ) {
-                        Text(stringResource(R.string.conversations_new))
+                    Column {
+                        TextButton(
+                            onClick = onNewConversation,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ConversationListTestTags.NewConversation),
+                        ) {
+                            Text(stringResource(R.string.conversations_new))
+                        }
+                        TextButton(
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ConversationListTestTags.SignOut),
+                        ) {
+                            Text(stringResource(R.string.conversations_sign_out))
+                        }
                     }
-                    TextButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag(ConversationListTestTags.SignOut),
-                    ) {
-                        Text(stringResource(R.string.conversations_sign_out))
-                    }
-                },
-            )
+                }
+            }
         },
     ) { padding ->
         Column(
@@ -159,7 +194,7 @@ fun ConversationListScreen(
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
                     .testTag(ConversationListTestTags.Search),
                 label = { Text(stringResource(R.string.conversations_search_hint)) },
                 singleLine = true,
@@ -176,7 +211,11 @@ fun ConversationListScreen(
                             modifier = Modifier.testTag(ConversationListTestTags.Loading),
                         )
                         Spacer(Modifier.height(12.dp))
-                        Text(stringResource(R.string.conversations_loading))
+                        Text(
+                            text = stringResource(R.string.conversations_loading),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.allHandsColors.textSecondary,
+                        )
                     }
 
                     state.errorMessage != null && state.items.isEmpty() -> CenteredContent {
@@ -188,7 +227,9 @@ fun ConversationListScreen(
                         Spacer(Modifier.height(12.dp))
                         TextButton(
                             onClick = onRetry,
-                            modifier = Modifier.testTag(ConversationListTestTags.Retry),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ConversationListTestTags.Retry),
                         ) {
                             Text(stringResource(R.string.conversations_retry))
                         }
@@ -202,6 +243,7 @@ fun ConversationListScreen(
                                 stringResource(R.string.conversations_empty_search)
                             },
                             modifier = Modifier.testTag(ConversationListTestTags.Empty),
+                            style = MaterialTheme.typography.bodyLarge,
                         )
                     }
 
@@ -210,6 +252,7 @@ fun ConversationListScreen(
                         onOpenConversation = onOpenConversation,
                         onLoadMore = onLoadMore,
                         onRetryLoadMore = onLoadMore,
+                        now = now,
                     )
                 }
             }
@@ -230,17 +273,19 @@ private fun ConversationList(
     onOpenConversation: (String) -> Unit,
     onLoadMore: () -> Unit,
     onRetryLoadMore: () -> Unit,
+    now: Instant,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 8.dp),
+        contentPadding = PaddingValues(vertical = 4.dp),
     ) {
         items(state.items, key = { it.id }) { conversation ->
             ConversationRow(
                 conversation = conversation,
+                now = now,
                 onClick = { onOpenConversation(conversation.id) },
             )
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (state.hasMore || state.isLoadingMore || state.loadMoreErrorMessage != null) {
             item(key = "load_more") {
@@ -254,49 +299,88 @@ private fun ConversationList(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConversationRow(conversation: AppConversation, onClick: () -> Unit) {
-    Column(
+private fun ConversationRow(conversation: AppConversation, now: Instant, onClick: () -> Unit) {
+    val colors = MaterialTheme.allHandsColors
+    val title = conversation.title?.takeIf { it.isNotBlank() } ?: conversation.id
+    val repository = conversation.selectedRepository
+    val branch = conversation.selectedBranch
+    val snippet = remember(repository, branch) {
+        when {
+            repository != null && branch != null -> "$repository @ $branch"
+            repository != null -> repository
+            branch != null -> branch
+            else -> null
+        }
+    }
+    val relative = remember(conversation.updatedAt, now) {
+        RelativeTime.format(parseEventInstant(conversation.updatedAt), now)
+    }
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag(ConversationListTestTags.row(conversation.id))
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            text = conversation.title?.takeIf { it.isNotBlank() } ?: conversation.id,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+        RepositoryAvatar(
+            repository = repository,
+            size = 44.dp,
+            modifier = Modifier.testTag(ConversationListTestTags.avatar(conversation.id)),
         )
-        val repository = conversation.selectedRepository
-        val branch = conversation.selectedBranch
-        Text(
-            text = when {
-                repository != null && branch != null -> "$repository @ $branch"
-                repository != null -> repository
-                branch != null -> branch
-                else -> stringResource(R.string.conversations_no_repository)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = stringResource(
-                R.string.conversations_status,
-                conversation.sandboxStatus ?: "—",
-                conversation.executionStatus ?: "—",
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-        )
-        conversation.updatedAt?.let { updated ->
+        Spacer(Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                if (relative.isNotEmpty()) {
+                    Text(
+                        text = relative,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        modifier = Modifier
+                            .widthIn(min = 24.dp)
+                            .testTag(ConversationListTestTags.time(conversation.id)),
+                    )
+                }
+            }
             Text(
-                text = stringResource(R.string.conversations_updated, updated),
-                style = MaterialTheme.typography.labelSmall,
+                text = snippet ?: stringResource(R.string.conversations_no_repository),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                StatusChip(
+                    label = conversation.sandboxStatus
+                        ?: stringResource(R.string.chat_status_unknown),
+                    tone = StatusTones.toneFor(conversation.sandboxStatus),
+                    modifier = Modifier.testTag(ConversationListTestTags.sandboxChip(conversation.id)),
+                )
+                StatusChip(
+                    label = conversation.executionStatus
+                        ?: stringResource(R.string.chat_status_unknown),
+                    tone = StatusTones.toneFor(conversation.executionStatus),
+                    modifier = Modifier.testTag(ConversationListTestTags.executionChip(conversation.id)),
+                )
+            }
         }
     }
 }
@@ -324,12 +408,18 @@ private fun LoadMoreFooter(
 
             state.loadMoreErrorMessage != null -> {
                 Text(state.loadMoreErrorMessage, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = onRetryLoadMore) {
+                TextButton(
+                    onClick = onRetryLoadMore,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.conversations_retry))
                 }
             }
 
-            else -> TextButton(onClick = onLoadMore) {
+            else -> TextButton(
+                onClick = onLoadMore,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
                 Text(stringResource(R.string.conversations_load_more))
             }
         }
