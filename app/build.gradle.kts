@@ -109,5 +109,6 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.error.prone.annotations)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }
