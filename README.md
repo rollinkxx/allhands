@@ -184,7 +184,10 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --verbose --print-certs app-re
 ```
 
 The workflow itself runs `apksigner verify --verbose --print-certs` and prints the certificate
-subject and validity window in its log.
+subject and SHA-256 digests in its log. `apksigner` does not print the validity window, and the APK
+is v2 signed, so `keytool -printcert -jarfile` does not apply. Read the validity from the signing
+certificate (for example with `openssl x509 -inform DER -noout -subject -dates` on the extracted
+certificate) or from the keystore with `keytool -list -v`.
 
 ### Required repository secrets
 
