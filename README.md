@@ -165,6 +165,11 @@ a conversation and never sends a message.
 
 The signing keystore is managed by the repository owner; do not create or commit a new one.
 
+GitHub only exposes `workflow_dispatch` for a workflow file that exists on the default branch
+(`main`). If this workflow is not on `main` yet, `gh workflow run` returns HTTP 404 even when the
+file is present on the feature branch. In that case the repository owner has to add the workflow to
+`main` first, or run it from the Actions UI after it lands on the default branch.
+
 ```bash
 # 1. Trigger the workflow on the working branch
 gh workflow run signed-release.yml --ref feat/android-greenfield -f notes="local verification"
