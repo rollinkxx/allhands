@@ -77,6 +77,16 @@ class ChatUiStateTest {
         }
     }
 
+    private fun waitForBottomSentinel() {
+        composeRule.waitUntil(10_000) {
+            runCatching {
+                composeRule.onNodeWithTag(ConversationDetailTestTags.BottomSentinel)
+                    .assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+    }
+
     private fun showScreen(
         state: ConversationDetailUiState,
         darkTheme: Boolean = false,
@@ -325,7 +335,7 @@ class ChatUiStateTest {
         showDynamicScreen(state) {
             state.value = state.value.copy(newMessageCount = 0)
         }
-        waitForTag(ConversationDetailTestTags.entry("s59"))
+        waitForBottomSentinel()
 
         composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
             .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("s0")))
@@ -334,11 +344,7 @@ class ChatUiStateTest {
             .assertTextEquals("3 new")
 
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).performClick()
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag(ConversationDetailTestTags.entry("s59"))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.waitForIdle()
+        waitForBottomSentinel()
         composeRule.onNodeWithTag(ConversationDetailTestTags.entry("s59")).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
             .assertDoesNotExist()
@@ -351,7 +357,7 @@ class ChatUiStateTest {
     @Test
     fun scrollToBottomButtonIsHiddenAtBottom() {
         showScreen(stateWith(*manyUserEntries()))
-        waitForTag(ConversationDetailTestTags.entry("s59"))
+        waitForBottomSentinel()
 
         composeRule.onNodeWithTag(ConversationDetailTestTags.entry("s59")).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertDoesNotExist()
@@ -360,7 +366,7 @@ class ChatUiStateTest {
     @Test
     fun scrollToBottomButtonShowsWhenScrolledUpWithoutNewMessages() {
         showScreen(stateWith(*manyUserEntries()))
-        waitForTag(ConversationDetailTestTags.entry("s59"))
+        waitForBottomSentinel()
 
         composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
             .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("s0")))
@@ -377,7 +383,7 @@ class ChatUiStateTest {
     fun scrolledUpNewMessagesShowTheBadgeCount() {
         val state = mutableStateOf(stateWith(*manyUserEntries()))
         showDynamicScreen(state)
-        waitForTag(ConversationDetailTestTags.entry("s59"))
+        waitForBottomSentinel()
 
         composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
             .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("s0")))
@@ -399,7 +405,7 @@ class ChatUiStateTest {
     @Test
     fun firstLoadStartsAtTheBottom() {
         showScreen(stateWith(*manyUserEntries()))
-        waitForTag(ConversationDetailTestTags.entry("s59"))
+        waitForBottomSentinel()
 
         composeRule.onNodeWithTag(ConversationDetailTestTags.entry("s59")).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertDoesNotExist()
