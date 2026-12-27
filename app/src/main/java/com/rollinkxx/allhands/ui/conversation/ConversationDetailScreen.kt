@@ -171,6 +171,7 @@ object ConversationDetailTestTags {
     const val ExecutionChip = "conversation_detail_execution_chip"
 
     fun entry(id: String): String = "conversation_detail_entry_$id"
+    fun bubble(id: String): String = "conversation_detail_bubble_$id"
     fun day(epochDay: Long): String = "conversation_detail_day_$epochDay"
     fun status(id: String): String = "conversation_detail_status_$id"
     fun retrySend(id: String): String = "conversation_detail_retry_send_$id"
@@ -817,6 +818,7 @@ private fun MessageRow(
     val copyMessage = stringResource(R.string.chat_copy)
 
     val content: @Composable () -> Unit = {
+        Box(modifier = Modifier.testTag(ConversationDetailTestTags.entry(entry.id))) {
         Column(
             modifier = Modifier
                 .clip(
@@ -851,7 +853,7 @@ private fun MessageRow(
                         },
                     )
                 }
-                .testTag(ConversationDetailTestTags.entry(entry.id))
+                .testTag(ConversationDetailTestTags.bubble(entry.id))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1362,11 +1364,15 @@ private fun UnknownGroupRow(row: ChatRow.UnknownGroup) {
 @Composable
 private fun NoticeRow(row: ChatRow.Notice) {
     val colors = MaterialTheme.allHandsColors
+    Box(modifier = Modifier.testTag(ConversationDetailTestTags.entry(row.entry.id))) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp)
-            .testTag(ConversationDetailTestTags.entry(row.entry.id)),
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.assistantCard)
+            .testTag(ConversationDetailTestTags.bubble(row.entry.id))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
@@ -1381,6 +1387,7 @@ private fun NoticeRow(row: ChatRow.Notice) {
                 color = colors.textSecondary,
             )
         }
+    }
     }
 }
 
