@@ -363,8 +363,8 @@ class OkHttpAgentServerApi(
                 if (!response.isSuccessful) {
                     ApiResult.Failure(apiErrorForStatus(response.code, null))
                 } else {
-                    val bytes = response.body.byteStream().readNBytes(MAX_THUMBNAIL_BYTES + 1)
-                    if (bytes.size > MAX_THUMBNAIL_BYTES) {
+                    val bytes = response.body.byteStream().readAtMost(MAX_THUMBNAIL_BYTES)
+                    if (bytes == null) {
                         ApiResult.Failure(ApiError.Network(IOException("thumbnail exceeds 2 MiB")))
                     } else {
                         ApiResult.Success(bytes)
@@ -498,3 +498,17 @@ private data class FileUploadResult(
 
 private val CONTENT_RANGE_TOTAL = Regex("""bytes\s+\d+-\d+/(\d+)""")
 private const val MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
+
+private fun java.io.InputStream.readAtMost(maxBytes: Int): ByteArray? {
+    val output = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val read = read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) return null
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
+}
