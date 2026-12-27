@@ -14,6 +14,7 @@ interface OpenHandsApi {
         limit: Int = DEFAULT_LIMIT,
         pageId: String? = null,
         titleQuery: String? = null,
+        updatedAfter: String? = null,
     ): ApiResult<AppConversationPage>
 
     suspend fun getAppConversations(ids: List<String>): ApiResult<List<AppConversation>>

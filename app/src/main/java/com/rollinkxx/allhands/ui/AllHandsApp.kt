@@ -83,6 +83,7 @@ fun AllHandsApp(container: AppContainer) {
                     filesRepository = container.filesRepository,
                     onBack = {
                         detailId = null
+                        listRefreshKey += 1
                         route = AppRoute.List
                     },
                     onSessionExpired = signOut,

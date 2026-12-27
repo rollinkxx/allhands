@@ -41,6 +41,7 @@ class OpenHandsApiClient(
         limit: Int,
         pageId: String?,
         titleQuery: String?,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> =
         get(
             url("api/v1/app-conversations/search") {
@@ -48,6 +49,9 @@ class OpenHandsApiClient(
                 if (pageId != null) addQueryParameter("page_id", pageId)
                 val title = titleQuery?.trim()
                 if (!title.isNullOrEmpty()) addQueryParameter("title__contains", title)
+                updatedAfter?.takeIf { it.isNotBlank() }?.let {
+                    addQueryParameter("updated_at__gte", it)
+                }
             },
             AppConversationPage.serializer(),
         )
