@@ -9,6 +9,7 @@ import com.rollinkxx.allhands.data.api.OpenHandsApi
 import com.rollinkxx.allhands.data.api.OpenHandsJson
 import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.ConversationEvent
+import com.rollinkxx.allhands.data.api.model.ConversationEventPage
 import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.upload.UploadOutcome
@@ -704,12 +705,16 @@ class ConversationDetailViewModel(
             is ApiResult.Success -> {
                 val known = events.map { it.id }.toHashSet()
                 val previousEventCount = events.size
-                // Server pages are newest first; reverse before merging into display order.
-                val incoming = ConversationEventPayloadGate.sanitize(result.value.items)
-                events = mergeConversationEvents(events, incoming.asReversed())
-                if (olderPageId == null && previousEventCount == 0) {
-                    olderPageId = result.value.nextPageId
+                val incoming = if (previousEventCount == 0) {
+                    val (initial, nextPageId) = loadInitialEvents(result.value)
+                    olderPageId = nextPageId
+                    initial
+                } else {
+                    if (olderPageId == null) olderPageId = result.value.nextPageId
+                    // Server pages are newest first; reverse before merging into display order.
+                    ConversationEventPayloadGate.sanitize(result.value.items).asReversed()
                 }
+                events = mergeConversationEvents(events, incoming)
                 val appended = newMessageEntriesSince(known)
                 lastEventAtMillis = newestEventMillis()
                 val unread = if (atBottom) 0 else appended
@@ -739,6 +744,36 @@ class ConversationDetailViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * The newest page can be entirely tool activity. Walk older pages until a message is found,
+     * so a chat screen never opens with only activity bubbles.
+     */
+    private suspend fun loadInitialEvents(
+        first: ConversationEventPage,
+    ): Pair<List<ConversationEvent>, String?> {
+        var merged = ConversationEventPayloadGate.sanitize(first.items)
+        var nextPageId = first.nextPageId
+        var pages = 1
+        while (merged.none { it.kind == "MessageEvent" } &&
+            nextPageId != null &&
+            pages < INITIAL_BACKFILL_PAGES
+        ) {
+            when (val older = repository.loadEvents(conversationId, limit = eventsPerPage, pageId = nextPageId)) {
+                is ApiResult.Success -> {
+                    merged = mergeConversationEvents(
+                        merged,
+                        ConversationEventPayloadGate.sanitize(older.value.items),
+                    )
+                    nextPageId = older.value.nextPageId
+                    pages++
+                }
+
+                is ApiResult.Failure -> break
+            }
+        }
+        return merged to nextPageId
     }
 
     private fun newMessageEntriesSince(knownIds: Set<String>): Int {
@@ -912,7 +947,7 @@ class ConversationDetailViewModel(
                 entries = visible,
                 rows = rows,
                 totalEntries = all.size,
-                hasEarlier = all.size > window || olderPageId != null,
+                hasEarlier = windowTruncated,
                 activity = activity,
                 isLoadingEarlier = isLoadingEarlier,
                 lastEventAtMillis = lastEventAtMillis,
@@ -938,6 +973,7 @@ class ConversationDetailViewModel(
         const val MAX_MESSAGE_LENGTH = 20_000
         const val DEFAULT_WINDOW_SIZE = 200
         const val METADATA_POLL_EVERY = 10
+        const val INITIAL_BACKFILL_PAGES = 5
 
         /** Short echoes below this length are still shown, but not treated as a truncation match. */
         private const val MIN_TRUNCATION_MATCH = 8

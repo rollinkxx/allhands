@@ -377,7 +377,7 @@ fun ConversationDetailScreen(
 
     val leadingItemCount = if (state.hasEarlier || state.earlierErrorMessage != null) 1 else 0
     val bottomItemIndex = leadingItemCount + state.rows.size
-    var didInitialScroll by rememberSaveable { mutableStateOf(false) }
+    var didInitialScroll by remember(state.conversationId) { mutableStateOf(false) }
 
     // First load opens at the newest row instead of the top of the window.
     LaunchedEffect(state.rows.isNotEmpty()) {

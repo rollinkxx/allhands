@@ -12,7 +12,10 @@ import kotlinx.serialization.json.contentOrNull
  * aggregated per consecutive run, and actions pair with observations by action_id/tool_call_id.
  */
 object TimelineBuilder {
-    fun build(events: List<ConversationEvent>): List<ChatEntry> {
+    fun build(
+        events: List<ConversationEvent>,
+        windowTruncated: Boolean = false,
+    ): List<ChatEntry> {
         val out = ArrayList<ChatEntry>(events.size)
         val steps = LinkedHashMap<String, StepBuilder>()
         val stepIndex = HashMap<String, Int>()
@@ -81,7 +84,13 @@ object TimelineBuilder {
                     builder.actionBody = event.actionBody()
                     builder.securityRisk = event.securityRiskText()
                     builder.critic = event.criticText()
-                    if (builder.observation == null) builder.status = StepStatus.WAITING
+                    if (builder.observation == null) {
+                        builder.status = if (windowTruncated) {
+                            StepStatus.OUTSIDE_WINDOW
+                        } else {
+                            StepStatus.WAITING
+                        }
+                    }
                     updateStep(builder)
                 }
 
@@ -102,7 +111,11 @@ object TimelineBuilder {
                         orphan.observationTimestamp = event.timestamp
                         orphan.title = event.toolName?.takeIf { it.isNotBlank() } ?: "Observation"
                         orphan.observationBody = event.observationBody()
-                        orphan.status = StepStatus.RESULT_NOT_FOUND
+                        orphan.status = if (windowTruncated) {
+                            StepStatus.RESULT_WITHOUT_STEP
+                        } else {
+                            StepStatus.RESULT_NOT_FOUND
+                        }
                         updateStep(orphan)
                     }
                 }

@@ -4,6 +4,8 @@ import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.api.model.MessageContentPart
 import java.time.Instant
 import java.time.OffsetDateTime
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
@@ -132,7 +134,7 @@ fun ConversationEvent.toChatEntry(): ChatEntry = when (kind) {
 
 private fun ConversationEvent.messageEntry(): ChatEntry {
     val role = llmMessage?.role
-    val text = llmMessage?.content?.joinedText() ?: preview?.takeIf { it.isNotBlank() }
+    val text = messageText()
     return when (role) {
         "user" -> ChatEntry(
             id = id,
@@ -191,6 +193,21 @@ private fun ConversationEvent.observationEntry(): ChatEntry = ChatEntry(
     timestamp = timestamp,
     sender = ChatSender.SYSTEM,
 )
+
+private fun ConversationEvent.messageText(): String? {
+    llmMessage?.content?.joinedText()?.let { return it }
+    preview?.takeIf { it.isNotBlank() }?.let { return it }
+    val root = value as? JsonObject ?: return null
+    val content = root["content"]
+    if (content is JsonArray) {
+        val text = content.mapNotNull { part ->
+            ((part as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull
+        }.filter { it.isNotBlank() }.joinToString("\n")
+        if (text.isNotBlank()) return text
+    }
+    return (root["text"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        ?: (root["message"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+}
 
 private fun List<MessageContentPart>.joinedText(): String? =
     mapNotNull { part -> part.text?.takeIf { it.isNotBlank() } }
