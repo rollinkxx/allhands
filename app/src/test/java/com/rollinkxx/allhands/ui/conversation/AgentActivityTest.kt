@@ -51,4 +51,12 @@ class AgentActivityTest {
         assertTrue(AgentActivityRules.isActive("starting"))
         assertFalse(AgentActivityRules.isActive("finished"))
     }
+
+    @Test
+    fun `future event timestamp is not proof of current work`() {
+        assertEquals(
+            AgentActivity.Waiting,
+            AgentActivityRules.resolve("running", now + 60_000, now),
+        )
+    }
 }

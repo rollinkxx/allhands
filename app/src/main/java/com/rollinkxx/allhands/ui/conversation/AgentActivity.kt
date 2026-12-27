@@ -30,8 +30,10 @@ object AgentActivityRules {
         nowMillis: Long,
     ): AgentActivity {
         val active = isActive(executionStatus)
+        val oldestFreshMillis = nowMillis - STALE_AFTER_MILLIS
         val fresh = lastEventAtMillis != null &&
-            nowMillis - lastEventAtMillis <= STALE_AFTER_MILLIS
+            lastEventAtMillis >= oldestFreshMillis &&
+            lastEventAtMillis <= nowMillis
         return if (active && fresh) AgentActivity.Working else AgentActivity.Waiting
     }
 }
