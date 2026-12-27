@@ -48,6 +48,9 @@ class OkHttpAgentServerApiTest {
     fun `workspace directory does not follow redirects to another host`() = runBlocking {
         val redirectServer = MockWebServer()
         redirectServer.start()
+        redirectServer.enqueue(
+            MockResponse(code = 200, body = """{\"workspace\":{\"working_dir\":\"/tmp\"}}"""),
+        )
         try {
             server.enqueue(
                 MockResponse(
@@ -70,6 +73,7 @@ class OkHttpAgentServerApiTest {
     fun `download does not follow redirects to another host`() = runBlocking {
         val redirectServer = MockWebServer()
         redirectServer.start()
+        redirectServer.enqueue(MockResponse(code = 200, body = "redirected"))
         try {
             server.enqueue(
                 MockResponse(
@@ -92,6 +96,7 @@ class OkHttpAgentServerApiTest {
     fun `upload does not follow redirects to another host`() = runBlocking {
         val redirectServer = MockWebServer()
         redirectServer.start()
+        redirectServer.enqueue(MockResponse(code = 500, body = "redirected"))
         try {
             server.enqueue(
                 MockResponse(
