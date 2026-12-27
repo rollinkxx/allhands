@@ -156,6 +156,59 @@ notices, while making new event kinds cheap to add.
 - `GET /api/v1/conversation/{conversation_id}/events/search`
 - `GET /api/v1/app-conversations?ids=`
 
+## M1.1. Timeline trust fixes
+
+Status: implemented on `feat/m1.1-timeline-fixes`.
+
+### Goal
+
+Make the timeline show real messages, never render an empty message bubble, and stop reporting
+false tool statuses when the loaded page cuts a pair.
+
+### Changes
+
+- Initial load walks older pages until a `MessageEvent` is found, up to five pages. A newest page
+  that contains only tool activity no longer opens as an activity-only screen.
+- Message body extraction falls back from `llm_message.content` to `preview` and then to
+  `value.content`, `value.text`, or `value.message`.
+- A message with a blank body becomes a compact `pesan tanpa teks` notice. `ChatRow.Message` is
+  never emitted with a blank body.
+- `TimelineBuilder` receives `windowTruncated`. An action without an observation shows
+  `di luar jendela`; an observation without an action shows `hasil tanpa langkah`. The old
+  `menunggu hasil` and `hasil tidak ditemukan` statuses remain for a complete window.
+- The initial scroll flag is keyed by conversation, so reopening a conversation does not restore a
+  stale "already scrolled" flag.
+- The list uses the Scaffold inner padding for its bottom content padding. The last item stays
+  above the input bar.
+- Image decoding has three limits: 256 px for the 56 dp thumbnail, at least 1080 px or the screen
+  width for the bubble, and 2048 px for the full viewer. Files below 2 MB may decode at original
+  size.
+- Attachments are ordered by timestamp with server and optimistic rows. An attachment uses the
+  announcement timestamp, so it appears at the announcement position instead of always at the
+  bottom.
+
+### Acceptance
+
+- `RealConversationFixtureTest` builds the real 100-event fixture and finds user and assistant
+  bubbles with non-empty text.
+- `NoBlankMessageRowTest` proves no blank message row is rendered and blank bodies become notices.
+- `TruncatedWindowStatusTest` covers both truncated statuses and the complete-window statuses.
+- `OpensAtNewestTest` opens a pre-filled list at the bottom and shows the newest message.
+- `LastItemAboveInputBarTest` keeps the last item above the input bar.
+- `ImageDecodeSizeTest` covers thumbnail, bubble, and full-view limits.
+- `AttachmentChronologyTest` keeps an older attachment above newer messages and the newest
+  attachment at the bottom.
+- `InitialBackfillTest` walks page 1 to page 4 until a message is found.
+
+### Risks
+
+- Backfill adds up to four extra event requests on a conversation whose newest pages are all tool
+  activity.
+- Truncated statuses depend on the page boundary. A pair split across pages is labelled as outside
+  the window until the older page is loaded.
+- Full-size image decoding can use more memory; the 2 MB original-size exception is bounded by the
+  attachment size reported by the upload.
+
 ## M2. Real time and live controls
 
 ### Goal
@@ -354,6 +407,16 @@ CI runs the same quality job plus emulator API 26 and API 36, and reports whethe
 
 
 ## Release notes
+
+### v0.3.1 (M1.1)
+
+- Initial load backfills older pages until a message is visible.
+- Message bodies fall back across API shapes; blank messages become a compact notice.
+- Truncated windows use `di luar jendela` and `hasil tanpa langkah` instead of false waiting or
+  missing-result statuses.
+- The list opens at the newest row and keeps the last item above the input bar.
+- Image bubbles decode at screen width; the full viewer decodes up to 2048 px.
+- Attachments follow chronological order and share the announcement timestamp.
 
 ### v0.2.3 (M1)
 
