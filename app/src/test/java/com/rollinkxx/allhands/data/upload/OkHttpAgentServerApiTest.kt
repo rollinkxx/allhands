@@ -45,6 +45,72 @@ class OkHttpAgentServerApiTest {
     }
 
     @Test
+    fun `workspace directory does not follow redirects to another host`() = runBlocking {
+        val redirectServer = MockWebServer()
+        redirectServer.start()
+        try {
+            server.enqueue(
+                MockResponse(
+                    code = 302,
+                    headers = headersOf("Location", redirectServer.url("/capture").toString()),
+                ),
+            )
+
+            val result = api().workspaceDirectory(endpoint, sessionKey)
+
+            assertTrue("redirect response must be rejected", result is ApiResult.Failure)
+            assertEquals(0, redirectServer.requestCount)
+            assertEquals(sessionKey, server.takeRequest().headers["X-Session-API-Key"])
+        } finally {
+            redirectServer.close()
+        }
+    }
+
+    @Test
+    fun `download does not follow redirects to another host`() = runBlocking {
+        val redirectServer = MockWebServer()
+        redirectServer.start()
+        try {
+            server.enqueue(
+                MockResponse(
+                    code = 302,
+                    headers = headersOf("Location", redirectServer.url("/capture").toString()),
+                ),
+            )
+
+            val result = api().downloadFile(endpoint, sessionKey, path)
+
+            assertTrue("redirect response must be rejected", result is ApiResult.Failure)
+            assertEquals(0, redirectServer.requestCount)
+            assertEquals(sessionKey, server.takeRequest().headers["X-Session-API-Key"])
+        } finally {
+            redirectServer.close()
+        }
+    }
+
+    @Test
+    fun `upload does not follow redirects to another host`() = runBlocking {
+        val redirectServer = MockWebServer()
+        redirectServer.start()
+        try {
+            server.enqueue(
+                MockResponse(
+                    code = 302,
+                    headers = headersOf("Location", redirectServer.url("/capture").toString()),
+                ),
+            )
+
+            val error = failure(api().uploadFile(endpoint, sessionKey, path, source()))
+
+            assertEquals(302, error.httpStatus)
+            assertEquals(0, redirectServer.requestCount)
+            assertEquals(sessionKey, server.takeRequest().headers["X-Session-API-Key"])
+        } finally {
+            redirectServer.close()
+        }
+    }
+
+    @Test
     fun `success uses one range request and never HEAD or a full GET`() = runBlocking {
         server.enqueue(MockResponse(code = 200, body = """{"success":true,"file_size":5}"""))
         server.enqueue(
