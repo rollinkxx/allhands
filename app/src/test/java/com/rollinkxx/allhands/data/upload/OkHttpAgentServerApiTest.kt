@@ -49,7 +49,7 @@ class OkHttpAgentServerApiTest {
         val redirectServer = MockWebServer()
         redirectServer.start()
         redirectServer.enqueue(
-            MockResponse(code = 200, body = """{\"workspace\":{\"working_dir\":\"/tmp\"}}"""),
+            MockResponse(code = 200, body = """{"workspace":{"working_dir":"/tmp"}}"""),
         )
         try {
             server.enqueue(
