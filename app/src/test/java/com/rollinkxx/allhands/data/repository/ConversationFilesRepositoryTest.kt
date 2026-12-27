@@ -196,7 +196,7 @@ class ConversationFilesRepositoryTest {
                 endpoint: AgentServerEndpoint,
                 sessionApiKey: String,
             ): ApiResult<String> {
-                delay(20_000)
+                delay(70_000)
                 return ApiResult.Success("/workspace/project/allhands")
             }
 
@@ -208,6 +208,12 @@ class ConversationFilesRepositoryTest {
                 onProgress: (com.rollinkxx.allhands.data.upload.UploadProgress) -> Unit,
             ): ApiResult<UploadOutcome> =
                 ApiResult.Success(UploadOutcome(verified = true))
+
+            override suspend fun downloadFile(
+                endpoint: AgentServerEndpoint,
+                sessionApiKey: String,
+                absolutePath: String,
+            ): ApiResult<ByteArray> = ApiResult.Success(ByteArray(0))
         }
         val repository = DefaultConversationFilesRepository(
             authRepository = FakeAuthRepository(apiKey = "cloud-key"),
@@ -225,7 +231,7 @@ class ConversationFilesRepositoryTest {
         assertTrue(error is ApiError.UploadFailed)
         val upload = error as ApiError.UploadFailed
         assertEquals(UploadStage.WORKSPACE, upload.stage)
-        assertTrue(upload.reason.contains("15"))
+        assertTrue(upload.reason.contains("60"))
     }
 
     @Test
