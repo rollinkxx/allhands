@@ -217,11 +217,11 @@ class ConversationDetailRouteTest {
             }
         }
 
-        composeRule.onNodeWithTag(ConversationDetailTestTags.entryBody("server-1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entryBody("server-1"), useUnmergedTree = true)
             .assertTextEquals(full)
-        composeRule.onNodeWithTag(ConversationDetailTestTags.truncation("server-1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.truncation("server-1"), useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.copyFullText("server-1"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.copyFullText("server-1"), useUnmergedTree = true)
             .assertIsDisplayed()
     }
 }

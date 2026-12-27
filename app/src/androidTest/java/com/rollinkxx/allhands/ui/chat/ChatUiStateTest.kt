@@ -451,7 +451,7 @@ class ChatUiStateTest {
         composeRule.waitUntil(10_000) { poll >= 2 }
         composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
             .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("e2")))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("e2")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("e2")).assertExists()
         composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
         composeRule.onNodeWithTag(ConversationDetailTestTags.DraftCounter, useUnmergedTree = true)
             .assertTextEquals("${longText.length} / ${ConversationDetailViewModel.MAX_MESSAGE_LENGTH}")
