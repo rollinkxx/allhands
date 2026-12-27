@@ -7,6 +7,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
@@ -61,7 +62,7 @@ class ConversationActionsTest {
         composeRule.onNodeWithTag(ConversationListTestTags.ActionSheet).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationListTestTags.ActionDelete).performClick()
         composeRule.onNodeWithTag(ConversationListTestTags.DeleteDialog).assertIsDisplayed()
-        composeRule.onNodeWithText("Build the Android app", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText("Build the Android app", substring = true).onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationListTestTags.DeleteConfirm).performClick()
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithTag(ConversationListTestTags.row("c1"))

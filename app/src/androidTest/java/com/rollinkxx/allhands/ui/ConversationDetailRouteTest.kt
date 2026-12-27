@@ -106,7 +106,9 @@ class ConversationDetailRouteTest {
 
         composeRule.onNodeWithText("Build the list screen").assertIsDisplayed()
         composeRule.onNodeWithText("On it.").assertIsDisplayed()
-        composeRule.onAllNodesWithText("terminal").onFirst().performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityToggle(ChatRows.activityId("step-e3")),
+        ).performClick()
         composeRule.onNodeWithText("ls -la").assertIsDisplayed()
         composeRule.onNodeWithText("README.md").assertIsDisplayed()
         composeRule.onNodeWithText("FutureUnknownEvent").assertIsDisplayed()

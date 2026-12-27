@@ -55,7 +55,8 @@ class MessageTimestampTest {
     fun pollingTheSameEventDoesNotDuplicateTheClock() {
         val entries = listOf(message("m1", "one"))
         showDetail(composeRule, rows = ChatRows.build(entries), entries = entries)
-        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m1")).assertTextEquals("10:05")
+        val expected = RelativeTime.clockLabel(Instant.parse("2026-12-26T10:05:00Z"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m1")).assertTextEquals(expected)
         assertEquals(1, composeRule.onAllNodesWithTag(ConversationDetailTestTags.messageTime("m1")).fetchSemanticsNodes().size)
     }
 }
