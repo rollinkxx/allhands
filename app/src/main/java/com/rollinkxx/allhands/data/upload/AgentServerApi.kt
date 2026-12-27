@@ -35,6 +35,12 @@ interface AgentServerApi {
         source: UploadSource,
         onProgress: (UploadProgress) -> Unit = {},
     ): ApiResult<UploadOutcome>
+
+    suspend fun downloadFile(
+        endpoint: AgentServerEndpoint,
+        sessionApiKey: String,
+        absolutePath: String,
+    ): ApiResult<ByteArray>
 }
 
 class OkHttpAgentServerApi(
@@ -337,6 +343,39 @@ class OkHttpAgentServerApi(
             }
         }
 
+    override suspend fun downloadFile(
+        endpoint: AgentServerEndpoint,
+        sessionApiKey: String,
+        absolutePath: String,
+    ): ApiResult<ByteArray> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(
+                endpoint.fileDownloadUrl().newBuilder()
+                    .addQueryParameter("path", absolutePath)
+                    .build(),
+            )
+            .header(SESSION_HEADER, sessionApiKey)
+            .header("Accept", "application/octet-stream")
+            .get()
+            .build()
+        try {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    ApiResult.Failure(apiErrorForStatus(response.code, null))
+                } else {
+                    val bytes = response.body.byteStream().readNBytes(MAX_THUMBNAIL_BYTES + 1)
+                    if (bytes.size > MAX_THUMBNAIL_BYTES) {
+                        ApiResult.Failure(ApiError.Network(IOException("thumbnail exceeds 2 MiB")))
+                    } else {
+                        ApiResult.Success(bytes)
+                    }
+                }
+            }
+        } catch (io: IOException) {
+            ApiResult.Failure(ApiError.Network(io))
+        }
+    }
+
     private suspend fun executeAsync(request: Request): HttpResponseData =
         suspendCancellableCoroutine { continuation ->
             val call = httpClient.newCall(request)
@@ -458,3 +497,4 @@ private data class FileUploadResult(
 )
 
 private val CONTENT_RANGE_TOTAL = Regex("""bytes\s+\d+-\d+/(\d+)""")
+private const val MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024

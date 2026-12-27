@@ -56,7 +56,7 @@ object SafUploadSource {
                     return@withContext SafUploadResult.Rejected(it)
                 }
                 return@withContext SafUploadResult.Success(
-                    UploadSource(fileName, size, contentType) {
+                    UploadSource(fileName, size, contentType, localUri = uri.toString()) {
                         resolver.openInputStream(uri) ?: throw IOException("Document is no longer readable")
                     },
                 )
@@ -67,9 +67,11 @@ object SafUploadSource {
                 ?: return@withContext SafUploadResult.Rejected(UploadRejection.FileTooLarge)
             if (bytes.isEmpty()) return@withContext SafUploadResult.Rejected(UploadRejection.EmptyFile)
 
-            SafUploadResult.Success(UploadSource(fileName, bytes.size.toLong(), contentType) {
-                bytes.inputStream()
-            })
+            SafUploadResult.Success(
+                UploadSource(fileName, bytes.size.toLong(), contentType, localUri = uri.toString()) {
+                    bytes.inputStream()
+                },
+            )
         } catch (io: IOException) {
             SafUploadResult.Rejected(UploadRejection.UnreadableFile)
         } catch (security: SecurityException) {
