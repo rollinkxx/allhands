@@ -215,9 +215,10 @@ Draft safety rules, added after the v0.1.0 text loss report:
 - A character counter (`N / 20000`) is always visible once the draft is not empty. Over the
   limit the counter turns to the error color, a visible error line appears, and send is disabled.
   The text is never cut.
-- If the server echo is a strict prefix of what was sent, a visible warning reports
-  `The server stored N of M characters.` This is a heuristic safety net, not proof of where a
-  cut happened.
+- If the server echo is a strict prefix of what was sent, the bubble keeps the full sent text,
+  a visible warning reports `Server stored N of M characters`, and a Copy full text action is
+  available. The longest text is remembered per event id. This is a heuristic safety net, not
+  proof of where a cut happened.
 
 ### 4.4 Text limits and the no-silent-truncation rule
 

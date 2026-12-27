@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextOverflow
@@ -156,6 +157,8 @@ object ConversationDetailTestTags {
     fun toolGroupToggle(groupId: String): String = "conversation_detail_tool_group_$groupId"
     fun toolToggle(entryId: String): String = "conversation_detail_tool_$entryId"
     fun entryBody(id: String): String = "conversation_detail_body_$id"
+    fun truncation(id: String): String = "conversation_detail_truncation_$id"
+    fun copyFullText(id: String): String = "conversation_detail_copy_full_$id"
 }
 
 @Composable
@@ -245,7 +248,9 @@ fun ConversationDetailScreen(
     onNewMessagesSeen: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var draft by rememberSaveable { mutableStateOf("") }
+    val draftState = rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
     val listState = rememberLazyListState()
     val animationsEnabled = LocalAnimationsEnabled.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -274,7 +279,7 @@ fun ConversationDetailScreen(
     }
     LaunchedEffect(state.scrollToBottomRequests) {
         if (state.scrollToBottomRequests > 0 && state.rows.isNotEmpty()) {
-            listState.animateScrollToItem(bottomItemIndex)
+            listState.scrollToItem(bottomItemIndex)
         }
     }
 
@@ -308,8 +313,8 @@ fun ConversationDetailScreen(
     // The composer keeps the text until the server confirms, so a failed send never loses it.
     LaunchedEffect(state.sendSequence, state.lastSendSucceeded) {
         val sent = state.lastSentText
-        if (state.lastSendSucceeded && sent != null && draft.trim() == sent) {
-            draft = ""
+        if (state.lastSendSucceeded && sent != null && draftState.value.text.trim() == sent) {
+            draftState.value = TextFieldValue("")
         }
     }
 
@@ -388,8 +393,8 @@ fun ConversationDetailScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             InputBar(
-                draft = draft,
-                onDraftChange = { draft = it },
+                draft = draftState.value,
+                onDraftChange = { draftState.value = it },
                 isSending = state.isSending,
                 isUploading = state.isUploading,
                 uploadMessage = state.uploadMessage,
@@ -398,7 +403,8 @@ fun ConversationDetailScreen(
                 truncationWarning = state.truncationWarning,
                 onAttachFile = onAttachFile,
                 onSend = {
-                    val text = draft
+                    // Read the state object, not a captured snapshot, at click time.
+                    val text = draftState.value.text
                     if (text.isNotBlank()) onSend(text)
                 },
                 inputFocus = inputFocus,
@@ -647,6 +653,31 @@ private fun MessageRow(
                     color = if (isUser) colors.onUserBubble else colors.textPrimary,
                     modifier = Modifier.testTag(ConversationDetailTestTags.entryBody(entry.id)),
                 )
+            }
+            entry.truncation?.let { truncation ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.chat_server_truncated,
+                            truncation.storedChars,
+                            truncation.fullChars,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag(ConversationDetailTestTags.truncation(entry.id)),
+                    )
+                    TextButton(
+                        onClick = { onCopy(body) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ConversationDetailTestTags.copyFullText(entry.id)),
+                    ) {
+                        Text(stringResource(R.string.chat_copy_full))
+                    }
+                }
             }
             when (entry.state) {
                 EntryState.PENDING -> Text(
@@ -912,8 +943,15 @@ private fun AttachmentRow(row: ChatRow.Attachment, onRetry: (String) -> Unit) {
                 }
             }
 
-            else -> Text(
+            EntryState.UPLOADED -> Text(
                 text = stringResource(R.string.chat_attachment_uploaded),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
+            )
+
+            else -> Text(
+                text = stringResource(R.string.chat_attachment_sent),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
                 modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
@@ -1018,8 +1056,8 @@ private fun ChatSkeleton() {
 
 @Composable
 private fun InputBar(
-    draft: String,
-    onDraftChange: (String) -> Unit,
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
     isSending: Boolean,
     isUploading: Boolean,
     uploadMessage: String?,
@@ -1042,7 +1080,8 @@ private fun InputBar(
         ),
         label = "send-press",
     )
-    val enabled = draft.isNotBlank() && draft.length <= ConversationDetailViewModel.MAX_MESSAGE_LENGTH
+    val enabled = draft.text.isNotBlank() &&
+        draft.text.length <= ConversationDetailViewModel.MAX_MESSAGE_LENGTH
     val background by animateColorAsState(
         targetValue = if (enabled) MaterialTheme.colorScheme.primary else colors.statusIdleBg,
         animationSpec = MotionSpecs.tweenOf(MotionSpecs.sendState, animationsEnabled),
@@ -1119,12 +1158,12 @@ private fun InputBar(
                     modifier = Modifier.testTag(ConversationDetailTestTags.TruncationWarning),
                 )
             }
-            val tooLong = draft.length > ConversationDetailViewModel.MAX_MESSAGE_LENGTH
-            if (draft.isNotEmpty()) {
+            val tooLong = draft.text.length > ConversationDetailViewModel.MAX_MESSAGE_LENGTH
+            if (draft.text.isNotEmpty()) {
                 Text(
                     text = stringResource(
                         R.string.chat_draft_counter,
-                        draft.length,
+                        draft.text.length,
                         ConversationDetailViewModel.MAX_MESSAGE_LENGTH,
                     ),
                     style = MaterialTheme.typography.labelSmall,
@@ -1140,7 +1179,7 @@ private fun InputBar(
                 Text(
                     text = stringResource(
                         R.string.chat_draft_too_long,
-                        draft.length,
+                        draft.text.length,
                         ConversationDetailViewModel.MAX_MESSAGE_LENGTH,
                     ),
                     style = MaterialTheme.typography.bodySmall,

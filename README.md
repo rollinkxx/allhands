@@ -23,7 +23,8 @@ Current scope: phases 1-8.
 - New conversation: instruction, optional repository, branch and title. The POST is sent once and an
   asynchronous start task is polled until `READY`, `ERROR`, or the 3 minute timeout.
 - File upload: Storage Access Framework picker, 25 MiB limit, empty files rejected, uploads land in
-  `uploads/` inside the conversation workspace.
+  `uploads/` inside the conversation workspace. A visible user message then names the relative
+  path so the agent knows about the file; a failed message keeps the upload and offers retry.
 - Signed release APK built by a manual GitHub Actions workflow.
 
 ## Requirements
@@ -120,6 +121,9 @@ Uploads use the sandbox agent server, not the Cloud API:
 3. Read the workspace root with `GET {agent_server_url}/api/conversations/<id>`.
 4. Upload with `POST {agent_server_url}/api/file/upload?path=<absolute path>` using the header
    `X-Session-API-Key: <session_api_key>` and multipart field `file`.
+5. After a successful upload, post one visible follow-up message naming `uploads/<file name>`.
+   If that send fails the file stays uploaded, the message shows a failure with retry, and retry
+   sends only the message. One message is sent per relative path.
 
 File names are sanitized (no `/`, `\`, control characters, `.` or `..`) and the destination is
 always `uploads/<file name>` relative to the workspace root, so a crafted name cannot escape the

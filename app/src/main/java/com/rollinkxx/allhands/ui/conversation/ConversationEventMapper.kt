@@ -19,6 +19,12 @@ data class AttachmentInfo(
     val sizeBytes: Long,
 )
 
+/** A server echo that is shorter than the text the user sent. [body] keeps the full text. */
+data class ServerTruncation(
+    val storedChars: Int,
+    val fullChars: Int,
+)
+
 /**
  * One rendered chat entry. [body] is the raw text; presentation limits (2000 chars for tool
  * bodies, 200 for compact lines) live in [ChatTextLimits] and are applied by the UI.
@@ -33,12 +39,14 @@ data class ChatEntry(
     val state: EntryState = EntryState.SENT,
     val attachment: AttachmentInfo? = null,
     val failureMessage: String? = null,
+    val truncation: ServerTruncation? = null,
 )
 
 /**
- * Merges events from consecutive polls: deduplicates by id (last content wins), keeps a stable
- * chronological order, and drops nothing else. Sorting is stable so equal or missing timestamps
- * retain insertion order.
+ * Merges events from consecutive polls: deduplicates by id, keeps a stable chronological order,
+ * and drops nothing else. For message ids the longer text wins, so a short echo never replaces
+ * text the user already saw. Sorting is stable so equal or missing timestamps retain insertion
+ * order.
  */
 fun mergeConversationEvents(
     existing: List<ConversationEvent>,
@@ -46,7 +54,9 @@ fun mergeConversationEvents(
 ): List<ConversationEvent> {
     val byId = LinkedHashMap<String, ConversationEvent>()
     for (event in existing) byId[event.id] = event
-    for (event in incoming) byId[event.id] = event
+    for (event in incoming) {
+        byId[event.id] = keepLongerMessageText(byId[event.id], event)
+    }
 
     val chronological = Comparator<ConversationEvent> { left, right ->
         val leftTime = parseEventInstant(left.timestamp)
@@ -59,6 +69,20 @@ fun mergeConversationEvents(
         }
     }
     return byId.values.sortedWith(chronological)
+}
+
+private fun keepLongerMessageText(
+    existing: ConversationEvent?,
+    incoming: ConversationEvent,
+): ConversationEvent {
+    if (existing == null) return incoming
+    val existingEntry = existing.toChatEntry()
+    val incomingEntry = incoming.toChatEntry()
+    val messageKinds = setOf(ChatEntryKind.USER, ChatEntryKind.ASSISTANT)
+    if (existingEntry.kind !in messageKinds || incomingEntry.kind !in messageKinds) return incoming
+    val existingLength = existingEntry.body?.length ?: 0
+    val incomingLength = incomingEntry.body?.length ?: 0
+    return if (incomingLength < existingLength) existing else incoming
 }
 
 fun List<ConversationEvent>.toChatEntries(): List<ChatEntry> = map { it.toChatEntry() }

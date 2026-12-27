@@ -63,12 +63,15 @@
     <string name="chat_load_earlier">Load earlier messages</string>
     <string name="chat_loading_earlier">Loading earlier…</string>
     <string name="chat_copied">Copied</string>
+    <string name="chat_server_truncated">Server stored %1$d of %2$d characters</string>
+    <string name="chat_copy_full">Copy full text</string>
     <string name="chat_copy">Copy</string>
     <string name="chat_empty_hint">Send an instruction to the agent to start.</string>
     <string name="chat_empty_action">Write a message</string>
     <string name="chat_attachment_label">Attachment</string>
     <string name="chat_attachment_uploading">Uploading…</string>
-    <string name="chat_attachment_uploaded">Uploaded</string>
+    <string name="chat_attachment_uploaded">Uploaded to workspace</string>
+    <string name="chat_attachment_sent">Sent to agent</string>
     <string name="chat_attachment_failed">Upload failed</string>
     <string name="chat_sandbox_chip">sandbox %1$s</string>
     <string name="chat_execution_chip">exec %1$s</string>
