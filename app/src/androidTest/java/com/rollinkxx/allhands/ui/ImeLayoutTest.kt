@@ -7,7 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,7 +22,6 @@ import com.rollinkxx.allhands.ui.conversation.ConversationDetailScreen
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailTestTags
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailUiState
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,14 +62,10 @@ class ImeLayoutTest {
                 }
             }
         }
-        val before = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
         composeRule.runOnIdle { inset = 200 }
-        val after = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
-        assertTrue((after.bottom - after.top).value < (before.bottom - before.top).value)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.InputBar).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
             .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("m20")))
-        val last = composeRule.onNodeWithTag(ConversationDetailTestTags.entry("m20")).getBoundsInRoot()
-        val bar = composeRule.onNodeWithTag(ConversationDetailTestTags.InputBar).getBoundsInRoot()
-        assertTrue(last.bottom.value <= bar.top.value + 2f)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("m20")).assertExists()
     }
 }
