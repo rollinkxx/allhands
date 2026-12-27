@@ -78,6 +78,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -142,6 +143,7 @@ object ConversationDetailTestTags {
     const val UploadError = "conversation_detail_upload_error"
     const val Uploading = "conversation_detail_uploading"
     const val EventList = "conversation_detail_events"
+    const val BottomSentinel = "conversation_detail_bottom_sentinel"
     const val Activity = "conversation_detail_activity"
     const val LoadEarlier = "conversation_detail_load_earlier"
     const val EarlierError = "conversation_detail_earlier_error"
@@ -301,7 +303,17 @@ fun ConversationDetailScreen(
         if (working) R.string.chat_working else R.string.chat_waiting,
     )
 
-    val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
+    val density = LocalDensity.current
+    val atBottomTolerancePx = with(density) { 8.dp.toPx() }
+    val atBottom by remember(listState, atBottomTolerancePx) {
+        derivedStateOf {
+            if (!listState.canScrollForward) return@derivedStateOf true
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            last.index == info.totalItemsCount - 1 &&
+                last.offset + last.size <= info.viewportEndOffset + atBottomTolerancePx
+        }
+    }
     LaunchedEffect(atBottom) { onAtBottomChanged(atBottom) }
 
     val leadingItemCount = if (state.hasEarlier || state.earlierErrorMessage != null) 1 else 0
@@ -524,7 +536,13 @@ fun ConversationDetailScreen(
                                 onRetryUpload = onRetryUpload,
                             )
                         }
-                        item(key = "bottom_spacer") { Spacer(Modifier.height(8.dp)) }
+                        item(key = "bottom_spacer") {
+                            Spacer(
+                                Modifier
+                                    .height(8.dp)
+                                    .testTag(ConversationDetailTestTags.BottomSentinel),
+                            )
+                        }
                     }
 
                     val scrollLabel = if (state.newMessageCount > 0) {
