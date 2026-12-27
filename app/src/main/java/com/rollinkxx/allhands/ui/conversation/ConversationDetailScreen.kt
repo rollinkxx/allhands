@@ -1119,13 +1119,6 @@ private fun AttachmentRow(
                 entryId = entry.id,
             )
         }
-        if (attachment?.sourceAvailable == false && entry.state != EntryState.SENT) {
-            Text(
-                text = stringResource(R.string.chat_attachment_pick_again),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
     }
 }
 
