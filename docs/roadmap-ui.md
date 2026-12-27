@@ -179,7 +179,8 @@ false tool statuses when the loaded page cuts a pair.
 - The initial scroll flag is keyed by conversation, so reopening a conversation does not restore a
   stale "already scrolled" flag.
 - The list uses the Scaffold inner padding for its bottom content padding. The last item stays
-  above the input bar.
+  above the input bar. `inputBarPadding` picks one inset source so Scaffold, IME, and navigation
+  padding are never summed.
 - Image decoding has three limits: 256 px for the 56 dp thumbnail, at least 1080 px or the screen
   width for the bubble, and 2048 px for the full viewer. Files below 2 MB may decode at original
   size.
@@ -195,6 +196,9 @@ false tool statuses when the loaded page cuts a pair.
 - `TruncatedWindowStatusTest` covers both truncated statuses and the complete-window statuses.
 - `OpensAtNewestTest` opens a pre-filled list at the bottom and shows the newest message.
 - `LastItemAboveInputBarTest` keeps the last item above the input bar.
+- `InputBarPaddingTest` proves the inset sources are never summed.
+- `ImeLayoutTest` checks the input bar stays visible and the list still scrolls with a simulated
+  IME inset; geometry coverage lives in the JVM padding test.
 - `ImageDecodeSizeTest` covers thumbnail, bubble, and full-view limits.
 - `AttachmentChronologyTest` keeps an older attachment above newer messages and the newest
   attachment at the bottom.
