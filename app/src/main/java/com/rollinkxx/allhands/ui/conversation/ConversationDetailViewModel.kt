@@ -564,7 +564,9 @@ class ConversationDetailViewModel(
                 is ApiResult.Success -> {
                     val known = events.map { it.id }.toHashSet()
                     // The newest page arrives first, so a cursor page holds older events.
-                    val fresh = result.value.items.asReversed().filter { it.id !in known }
+                    val fresh = ConversationEventPayloadGate.sanitize(result.value.items)
+                        .asReversed()
+                        .filter { it.id !in known }
                     if (fresh.isEmpty()) {
                         olderPageId = null
                     } else {
@@ -665,7 +667,8 @@ class ConversationDetailViewModel(
                 val known = events.map { it.id }.toHashSet()
                 val previousEventCount = events.size
                 // Server pages are newest first; reverse before merging into display order.
-                events = mergeConversationEvents(events, result.value.items.asReversed())
+                val incoming = ConversationEventPayloadGate.sanitize(result.value.items)
+                events = mergeConversationEvents(events, incoming.asReversed())
                 if (olderPageId == null && previousEventCount == 0) {
                     olderPageId = result.value.nextPageId
                 }

@@ -114,7 +114,7 @@ fun ConversationEvent.toChatEntry(): ChatEntry = when (kind) {
 
 private fun ConversationEvent.messageEntry(): ChatEntry {
     val role = llmMessage?.role
-    val text = llmMessage?.content?.joinedText()
+    val text = llmMessage?.content?.joinedText() ?: preview?.takeIf { it.isNotBlank() }
     return when (role) {
         "user" -> ChatEntry(
             id = id,
@@ -154,7 +154,7 @@ private fun ConversationEvent.actionEntry(): ChatEntry {
     val body = listOfNotNull(
         detail?.takeIf { it.isNotBlank() },
         thought?.takeIf { it.isNotBlank() },
-    ).joinToString("\n").ifBlank { null }
+    ).joinToString("\n").ifBlank { preview.orEmpty() }.ifBlank { null }
     return ChatEntry(
         id = id,
         kind = ChatEntryKind.ACTION,
@@ -169,7 +169,7 @@ private fun ConversationEvent.observationEntry(): ChatEntry = ChatEntry(
     id = id,
     kind = ChatEntryKind.OBSERVATION,
     label = toolName?.takeIf { it.isNotBlank() } ?: "Observation",
-    body = observation?.content?.joinedText(),
+    body = observation?.content?.joinedText() ?: preview?.takeIf { it.isNotBlank() },
     timestamp = timestamp,
     sender = ChatSender.SYSTEM,
 )
