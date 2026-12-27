@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.LocalFailure
+import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
 import com.rollinkxx.allhands.data.upload.UploadOutcome
 import com.rollinkxx.allhands.data.upload.UploadPhase
@@ -16,6 +17,8 @@ import com.rollinkxx.allhands.testing.MainDispatcherRule
 import com.rollinkxx.allhands.testing.messageEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -304,6 +307,38 @@ class ConversationDetailViewModelTest {
             assertEquals("uploads/report.txt", attachment.attachment?.relativePath)
             assertEquals(false, attachment.attachment?.sourceAvailable)
             assertTrue(attachment.failureMessage!!.contains("Pick the file again"))
+        }
+
+    @Test
+    fun `huge agent state event never reaches the rendered timeline`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val state = ConversationEvent(
+                id = "state-agent",
+                key = "agent",
+                kind = "ConversationStateUpdateEvent",
+                timestamp = "2026-12-26T10:00:00Z",
+                value = JsonObject(mapOf("skills" to JsonPrimitive("x".repeat(1_348_646)))),
+            )
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("m1", "user", "hello", "2026-12-26T10:00:01Z"),
+                                state,
+                            ),
+                        ),
+                    )
+                }
+            }
+            val viewModel = ConversationDetailViewModel("conv_1", repository, filesRepository)
+
+            viewModel.startPolling()
+            runCurrent()
+            viewModel.stopPolling()
+
+            assertEquals(listOf("m1"), viewModel.uiState.value.entries.map { it.id })
+            assertTrue(viewModel.uiState.value.entries.none { it.body?.contains("xxxx") == true })
         }
 
     @Test
