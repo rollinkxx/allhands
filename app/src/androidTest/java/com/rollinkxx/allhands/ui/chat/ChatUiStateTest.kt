@@ -533,9 +533,9 @@ class ChatUiStateTest {
             ConversationDetailTestTags.activityStepAction("step-e2"),
             useUnmergedTree = true,
         ).assertExists()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("step-e3")).performClick()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("step-orphan-e3")).performClick()
         composeRule.onNodeWithTag(
-            ConversationDetailTestTags.activityStepObservation("step-e3"),
+            ConversationDetailTestTags.activityStepObservation("step-orphan-e3"),
             useUnmergedTree = true,
         ).assertExists()
     }

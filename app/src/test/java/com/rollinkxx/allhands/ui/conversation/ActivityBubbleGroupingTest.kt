@@ -17,3 +17,18 @@ class ActivityBubbleGroupingTest {
         assertEquals(5, bubble.steps.size)
     }
 }
+
+class ActivityBubbleGroupingOrphanTest {
+    @Test
+    fun `unpaired action and observation share one bubble`() {
+        val entries = TimelineBuilder.build(
+            listOf(
+                actionEvent("e2", actionId = null, timestamp = "2026-12-26T10:00:10Z"),
+                observationEvent("e3", actionId = null, timestamp = "2026-12-26T10:00:11Z"),
+            ),
+        )
+        val rows = ChatRows.build(entries, zone = ZoneId.of("UTC"))
+        val bubble = rows.filterIsInstance<ChatRow.ActivityBubble>().single()
+        org.junit.Assert.assertEquals(2, bubble.steps.size)
+    }
+}

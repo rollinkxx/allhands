@@ -199,16 +199,19 @@ object ChatRows {
         }
     }
 
-    private fun ChatEntry.asLegacyStep(): ChatEntry = copy(
-        kind = ChatEntryKind.STEP,
-        step = StepInfo(
-            actionId = id,
-            title = label,
-            reasoning = ReasoningInfo(text = null, empty = true),
-            actionBody = body,
-            observationBody = null,
-            status = StepStatus.DONE,
-            actionTimestamp = timestamp,
-        ),
-    )
+    private fun ChatEntry.asLegacyStep(): ChatEntry {
+        val isObservation = kind == ChatEntryKind.OBSERVATION
+        return copy(
+            kind = ChatEntryKind.STEP,
+            step = StepInfo(
+                actionId = id,
+                title = label,
+                reasoning = ReasoningInfo(text = null, empty = true),
+                actionBody = if (isObservation) null else body,
+                observationBody = if (isObservation) body else null,
+                status = StepStatus.DONE,
+                actionTimestamp = timestamp,
+            ),
+        )
+    }
 }
