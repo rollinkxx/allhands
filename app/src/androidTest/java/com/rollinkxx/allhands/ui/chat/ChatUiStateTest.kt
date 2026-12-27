@@ -5,12 +5,15 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -74,6 +77,16 @@ class ChatUiStateTest {
         }
     }
 
+    private fun waitForBottomSentinel() {
+        composeRule.waitUntil(10_000) {
+            runCatching {
+                composeRule.onNodeWithTag(ConversationDetailTestTags.BottomSentinel)
+                    .assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+    }
+
     private fun showScreen(
         state: ConversationDetailUiState,
         darkTheme: Boolean = false,
@@ -111,6 +124,27 @@ class ChatUiStateTest {
         rows = ChatRows.build(entries.toList()),
         totalEntries = entries.size,
     )
+
+    private fun manyUserEntries(count: Int = 60): Array<ChatEntry> =
+        Array(count) { index -> userEntry("s$index", "message $index") }
+
+    private fun showDynamicScreen(
+        state: MutableState<ConversationDetailUiState>,
+        onNewMessagesSeen: () -> Unit = {},
+    ) {
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailScreen(
+                    state = state.value,
+                    onSend = {},
+                    onRetry = {},
+                    onBack = {},
+                    onAttachFile = {},
+                    onNewMessagesSeen = onNewMessagesSeen,
+                )
+            }
+        }
+    }
 
     private fun userEntry(id: String, text: String, state: EntryState = EntryState.SENT) = ChatEntry(
         id = id,
@@ -257,8 +291,13 @@ class ChatUiStateTest {
     @Test
     fun threeHundredEventsShowTheNewestWindowAndLoadEarlierRevealsOlder() {
         val repository = FakeConversationRepository().apply {
+            // Newest page first, matching the live events/search contract.
             eventsResult = ApiResult.Success(
-                ConversationEventPage(items = (1..300).map { index -> userMessage("u$index", "message $index") }),
+                ConversationEventPage(
+                    items = (1..300)
+                        .map { index -> userMessage("u$index", "message $index") }
+                        .asReversed(),
+                ),
             )
         }
         composeRule.setContent {
@@ -291,20 +330,85 @@ class ChatUiStateTest {
     }
 
     @Test
-    fun newMessageFabShowsTheCountAndResetsWhenTapped() {
-        var seen = false
-        showScreen(
-            stateWith(userEntry("u1", "hello")).copy(newMessageCount = 3),
-            onNewMessagesSeen = { seen = true },
-        )
+    fun scrollToBottomFabShowsBadgeAndTapReturnsToLastItem() {
+        val state = mutableStateOf(stateWith(*manyUserEntries()).copy(newMessageCount = 3))
+        showDynamicScreen(state) {
+            state.value = state.value.copy(newMessageCount = 0)
+        }
+        waitForBottomSentinel()
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("s0")))
         waitForTag(ConversationDetailTestTags.NewMessages)
-        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
-            .assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
             .assertTextEquals("3 new")
+
         composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).performClick()
-        composeRule.waitUntil(5_000) { seen }
+        waitForBottomSentinel()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("s59")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag(ConversationDetailTestTags.NewMessages)
+                .fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun scrollToBottomButtonIsHiddenAtBottom() {
+        showScreen(stateWith(*manyUserEntries()))
+        waitForBottomSentinel()
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("s59")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertDoesNotExist()
+    }
+
+    @Test
+    fun scrollToBottomButtonShowsWhenScrolledUpWithoutNewMessages() {
+        showScreen(stateWith(*manyUserEntries()))
+        waitForBottomSentinel()
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("s0")))
+        waitForTag(ConversationDetailTestTags.NewMessages)
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages)
+            .assertContentDescriptionEquals("Scroll to bottom")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun scrolledUpNewMessagesShowTheBadgeCount() {
+        val state = mutableStateOf(stateWith(*manyUserEntries()))
+        showDynamicScreen(state)
+        waitForBottomSentinel()
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("s0")))
+        waitForTag(ConversationDetailTestTags.NewMessages)
+        composeRule.runOnIdle { state.value = state.value.copy(newMessageCount = 3) }
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag(
+                ConversationDetailTestTags.NewMessagesCount,
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessagesCount, useUnmergedTree = true)
+            .assertTextEquals("3 new")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages)
+            .assertContentDescriptionEquals("Scroll to bottom, 3 new messages")
+    }
+
+    @Test
+    fun firstLoadStartsAtTheBottom() {
+        showScreen(stateWith(*manyUserEntries()))
+        waitForBottomSentinel()
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("s59")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.NewMessages).assertDoesNotExist()
     }
 
     @Test
@@ -418,9 +522,9 @@ class ChatUiStateTest {
                 poll++
                 ApiResult.Success(
                     ConversationEventPage(
-                        items = (1..poll).map { index ->
+                        items = (1..minOf(poll, 2)).map { index ->
                             userMessage("e$index", "polled message $index")
-                        },
+                        }.asReversed(),
                     ),
                 )
             }
@@ -443,7 +547,10 @@ class ChatUiStateTest {
         composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
 
         // A poll that adds a row must not touch the composer.
-        waitForTag(ConversationDetailTestTags.entry("e2"))
+        composeRule.waitUntil(10_000) { poll >= 2 }
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("e2")))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("e2")).assertExists()
         composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
         composeRule.onNodeWithTag(ConversationDetailTestTags.DraftCounter, useUnmergedTree = true)
             .assertTextEquals("${longText.length} / ${ConversationDetailViewModel.MAX_MESSAGE_LENGTH}")

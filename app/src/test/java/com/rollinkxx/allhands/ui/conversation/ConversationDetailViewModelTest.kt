@@ -160,17 +160,22 @@ class ConversationDetailViewModelTest {
     }
 
     @Test
-    fun `upload sends the source once and reports success`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `upload sends the source once and announces it to the agent`() = runTest(mainDispatcherRule.dispatcher) {
         val source = UploadSource.fromBytes("report.txt", "hello".encodeToByteArray())
+        val repository = FakeConversationRepository()
 
-        val viewModel = ConversationDetailViewModel("conv_1", FakeConversationRepository(), filesRepository)
+        val viewModel = ConversationDetailViewModel("conv_1", repository, filesRepository)
         viewModel.uploadFile(source)
         advanceUntilIdle()
 
         assertEquals(1, filesRepository.uploadCalls.size)
         assertEquals("conv_1", filesRepository.uploadCalls.single().first)
         assertEquals("report.txt", filesRepository.uploadCalls.single().second.fileName)
-        assertEquals("Uploaded report.txt.", viewModel.uiState.value.uploadMessage)
+        assertEquals(
+            listOf("conv_1" to "I attached a file: uploads/report.txt"),
+            repository.sendCalls,
+        )
+        assertEquals("Sent to agent.", viewModel.uiState.value.uploadMessage)
         assertNull(viewModel.uiState.value.uploadErrorMessage)
         assertTrue(!viewModel.uiState.value.isUploading)
     }

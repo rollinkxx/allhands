@@ -201,7 +201,7 @@ class OpenHandsApiClientTest {
     }
 
     @Test
-    fun `searchConversationEvents builds path with conversation id and limit`() = runTest {
+    fun `searchConversationEvents requests the newest page first`() = runTest {
         server.enqueue(
             MockResponse(
                 code = 200,
@@ -217,6 +217,23 @@ class OpenHandsApiClientTest {
         val request = server.takeRequest()
         assertEquals("/api/v1/conversation/conv-1/events/search", request.url.encodedPath)
         assertEquals("7", request.url.queryParameter("limit"))
+        assertEquals(
+            OpenHandsApi.EVENT_SORT_ORDER_NEWEST_FIRST,
+            request.url.queryParameter("sort_order"),
+        )
+        assertEquals("TIMESTAMP_DESC", request.url.queryParameter("sort_order"))
+    }
+
+    @Test
+    fun `searchConversationEvents forwards the page cursor with newest first`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"items":[],"next_page_id":null}"""))
+
+        api().searchConversationEvents(conversationId = "conv-1", limit = 3, pageId = "cursor-2")
+
+        val request = server.takeRequest()
+        assertEquals("3", request.url.queryParameter("limit"))
+        assertEquals("cursor-2", request.url.queryParameter("page_id"))
+        assertEquals("TIMESTAMP_DESC", request.url.queryParameter("sort_order"))
     }
 
     @Test

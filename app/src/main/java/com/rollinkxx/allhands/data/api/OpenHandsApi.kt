@@ -36,5 +36,8 @@ interface OpenHandsApi {
 
     companion object {
         const val DEFAULT_LIMIT = 20
+
+        /** Event search returns the newest page first; follow `next_page_id` to read older pages. */
+        const val EVENT_SORT_ORDER_NEWEST_FIRST = "TIMESTAMP_DESC"
     }
 }

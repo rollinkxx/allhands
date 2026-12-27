@@ -17,6 +17,14 @@ fun ApiError.toUserMessage(): String = when (this) {
     is ApiError.UnexpectedStatus -> "Unexpected response from the server (HTTP $statusCode)."
     is ApiError.Network -> "Network error. Check your connection and try again."
     is ApiError.Serialization -> "The server returned an unexpected response format."
+    is ApiError.UploadFailed -> buildString {
+        append("File upload failed during ${stage.name.lowercase().replace('_', ' ')}: $reason.")
+        httpStatus?.let { append(" HTTP $it.") }
+        append(" Host: $host.")
+        append(" Path: $path.")
+        responseBody?.takeIf { it.isNotBlank() }?.let { append(" Response: $it") }
+    }
+
     is ApiError.Local -> when (failure) {
         LocalFailure.EmptyFile -> "That file is empty."
         LocalFailure.FileTooLarge -> "The file is larger than the 25 MiB upload limit."

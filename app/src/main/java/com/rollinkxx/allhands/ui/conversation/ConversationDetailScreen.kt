@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -48,6 +49,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -71,20 +73,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextOverflow
@@ -135,6 +143,7 @@ object ConversationDetailTestTags {
     const val UploadError = "conversation_detail_upload_error"
     const val Uploading = "conversation_detail_uploading"
     const val EventList = "conversation_detail_events"
+    const val BottomSentinel = "conversation_detail_bottom_sentinel"
     const val Activity = "conversation_detail_activity"
     const val LoadEarlier = "conversation_detail_load_earlier"
     const val EarlierError = "conversation_detail_earlier_error"
@@ -156,6 +165,40 @@ object ConversationDetailTestTags {
     fun toolGroupToggle(groupId: String): String = "conversation_detail_tool_group_$groupId"
     fun toolToggle(entryId: String): String = "conversation_detail_tool_$entryId"
     fun entryBody(id: String): String = "conversation_detail_body_$id"
+    fun truncation(id: String): String = "conversation_detail_truncation_$id"
+    fun copyFullText(id: String): String = "conversation_detail_copy_full_$id"
+}
+
+@Composable
+private fun DownArrowIcon(modifier: Modifier = Modifier) {
+    val color = LocalContentColor.current
+    Canvas(modifier = modifier.size(24.dp)) {
+        val stroke = 2.2.dp.toPx()
+        val middleX = size.width * 0.5f
+        val tipY = size.height * 0.68f
+        val wingY = size.height * 0.38f
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.22f, wingY),
+            end = Offset(middleX, tipY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(middleX, tipY),
+            end = Offset(size.width * 0.78f, wingY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(middleX, size.height * 0.18f),
+            end = Offset(middleX, tipY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
 }
 
 @Composable
@@ -245,7 +288,9 @@ fun ConversationDetailScreen(
     onNewMessagesSeen: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var draft by rememberSaveable { mutableStateOf("") }
+    val draftState = rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
     val listState = rememberLazyListState()
     val animationsEnabled = LocalAnimationsEnabled.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -258,14 +303,68 @@ fun ConversationDetailScreen(
         if (working) R.string.chat_working else R.string.chat_waiting,
     )
 
-    val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
+    val density = LocalDensity.current
+    val atBottomTolerancePx = with(density) { 8.dp.toPx() }
+    val atBottom by remember(listState, atBottomTolerancePx) {
+        derivedStateOf {
+            if (!listState.canScrollForward) return@derivedStateOf true
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            last.index == info.totalItemsCount - 1 &&
+                last.offset + last.size <= info.viewportEndOffset + atBottomTolerancePx
+        }
+    }
     LaunchedEffect(atBottom) { onAtBottomChanged(atBottom) }
+
+    val leadingItemCount = if (state.hasEarlier || state.earlierErrorMessage != null) 1 else 0
+    val bottomItemIndex = leadingItemCount + state.rows.size
+    var didInitialScroll by rememberSaveable { mutableStateOf(false) }
+
+    // First load opens at the newest row instead of the top of the window.
+    LaunchedEffect(state.rows.isNotEmpty()) {
+        if (!didInitialScroll && state.rows.isNotEmpty()) {
+            listState.scrollToItem(bottomItemIndex)
+            didInitialScroll = true
+        }
+    }
+    LaunchedEffect(state.scrollToBottomRequests) {
+        if (state.scrollToBottomRequests > 0 && state.rows.isNotEmpty()) {
+            listState.scrollToItem(bottomItemIndex)
+        }
+    }
+
+    // Older pages are prepended; keep the row the user was reading at the same screen offset.
+    var earlierAnchorKey by remember { mutableStateOf<Any?>(null) }
+    var earlierAnchorOffset by remember { mutableStateOf(0) }
+    val loadEarlierPreservingPosition: () -> Unit = {
+        listState.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info ->
+            earlierAnchorKey = info.key
+            earlierAnchorOffset = listState.firstVisibleItemScrollOffset
+        }
+        onLoadEarlier()
+    }
+    LaunchedEffect(state.rows.size, state.isLoadingEarlier) {
+        val anchorKey = earlierAnchorKey ?: return@LaunchedEffect
+        if (state.isLoadingEarlier) return@LaunchedEffect
+        val anchorIndex = when (anchorKey) {
+            "load_earlier" -> 0
+            "bottom_spacer" -> bottomItemIndex
+            else -> state.rows.indexOfFirst { it.id == anchorKey }
+                .takeIf { it >= 0 }
+                ?.plus(leadingItemCount)
+                ?: -1
+        }
+        if (anchorIndex >= 0) {
+            listState.requestScrollToItem(anchorIndex, earlierAnchorOffset)
+            earlierAnchorKey = null
+        }
+    }
 
     // The composer keeps the text until the server confirms, so a failed send never loses it.
     LaunchedEffect(state.sendSequence, state.lastSendSucceeded) {
         val sent = state.lastSentText
-        if (state.lastSendSucceeded && sent != null && draft.trim() == sent) {
-            draft = ""
+        if (state.lastSendSucceeded && sent != null && draftState.value.text.trim() == sent) {
+            draftState.value = TextFieldValue("")
         }
     }
 
@@ -344,8 +443,8 @@ fun ConversationDetailScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             InputBar(
-                draft = draft,
-                onDraftChange = { draft = it },
+                draft = draftState.value,
+                onDraftChange = { draftState.value = it },
                 isSending = state.isSending,
                 isUploading = state.isUploading,
                 uploadMessage = state.uploadMessage,
@@ -354,7 +453,8 @@ fun ConversationDetailScreen(
                 truncationWarning = state.truncationWarning,
                 onAttachFile = onAttachFile,
                 onSend = {
-                    val text = draft
+                    // Read the state object, not a captured snapshot, at click time.
+                    val text = draftState.value.text
                     if (text.isNotBlank()) onSend(text)
                 },
                 inputFocus = inputFocus,
@@ -417,11 +517,11 @@ fun ConversationDetailScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (state.hasEarlier || state.earlierErrorMessage != null) {
+                        if (leadingItemCount > 0) {
                             item(key = "load_earlier") {
                                 LoadEarlierRow(
                                     state = state,
-                                    onLoadEarlier = onLoadEarlier,
+                                    onLoadEarlier = loadEarlierPreservingPosition,
                                 )
                             }
                         }
@@ -436,11 +536,27 @@ fun ConversationDetailScreen(
                                 onRetryUpload = onRetryUpload,
                             )
                         }
-                        item(key = "bottom_spacer") { Spacer(Modifier.height(8.dp)) }
+                        item(key = "bottom_spacer") {
+                            Spacer(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .testTag(ConversationDetailTestTags.BottomSentinel),
+                            )
+                        }
                     }
 
+                    val scrollLabel = if (state.newMessageCount > 0) {
+                        pluralStringResource(
+                            R.plurals.chat_scroll_to_bottom_new,
+                            state.newMessageCount,
+                            state.newMessageCount,
+                        )
+                    } else {
+                        stringResource(R.string.chat_scroll_to_bottom)
+                    }
                     AnimatedVisibility(
-                        visible = state.newMessageCount > 0,
+                        visible = !atBottom,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(16.dp),
@@ -456,7 +572,7 @@ fun ConversationDetailScreen(
                             onClick = {
                                 onNewMessagesSeen()
                                 scope.launch {
-                                    listState.requestScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                                    listState.animateScrollToItem(bottomItemIndex)
                                 }
                             },
                             shape = RoundedCornerShape(24.dp),
@@ -465,25 +581,35 @@ fun ConversationDetailScreen(
                             shadowElevation = 3.dp,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = scrollLabel
+                                }
                                 .testTag(ConversationDetailTestTags.NewMessages),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                ActivityDot(working = false, size = 6)
-                                Text(
-                                    text = pluralStringResource(
-                                        R.plurals.chat_new_messages,
-                                        state.newMessageCount,
-                                        state.newMessageCount,
-                                    ),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.testTag(
-                                        ConversationDetailTestTags.NewMessagesCount,
-                                    ),
-                                )
+                                DownArrowIcon()
+                                if (state.newMessageCount > 0) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError,
+                                    ) {
+                                        Text(
+                                            text = pluralStringResource(
+                                                R.plurals.chat_new_messages,
+                                                state.newMessageCount,
+                                                state.newMessageCount,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.testTag(
+                                                ConversationDetailTestTags.NewMessagesCount,
+                                            ),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -603,6 +729,31 @@ private fun MessageRow(
                     color = if (isUser) colors.onUserBubble else colors.textPrimary,
                     modifier = Modifier.testTag(ConversationDetailTestTags.entryBody(entry.id)),
                 )
+            }
+            entry.truncation?.let { truncation ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.chat_server_truncated,
+                            truncation.storedChars,
+                            truncation.fullChars,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag(ConversationDetailTestTags.truncation(entry.id)),
+                    )
+                    TextButton(
+                        onClick = { onCopy(body) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ConversationDetailTestTags.copyFullText(entry.id)),
+                    ) {
+                        Text(stringResource(R.string.chat_copy_full))
+                    }
+                }
             }
             when (entry.state) {
                 EntryState.PENDING -> Text(
@@ -868,8 +1019,15 @@ private fun AttachmentRow(row: ChatRow.Attachment, onRetry: (String) -> Unit) {
                 }
             }
 
-            else -> Text(
+            EntryState.UPLOADED -> Text(
                 text = stringResource(R.string.chat_attachment_uploaded),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
+            )
+
+            else -> Text(
+                text = stringResource(R.string.chat_attachment_sent),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
                 modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
@@ -974,8 +1132,8 @@ private fun ChatSkeleton() {
 
 @Composable
 private fun InputBar(
-    draft: String,
-    onDraftChange: (String) -> Unit,
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
     isSending: Boolean,
     isUploading: Boolean,
     uploadMessage: String?,
@@ -998,7 +1156,8 @@ private fun InputBar(
         ),
         label = "send-press",
     )
-    val enabled = draft.isNotBlank() && draft.length <= ConversationDetailViewModel.MAX_MESSAGE_LENGTH
+    val enabled = draft.text.isNotBlank() &&
+        draft.text.length <= ConversationDetailViewModel.MAX_MESSAGE_LENGTH
     val background by animateColorAsState(
         targetValue = if (enabled) MaterialTheme.colorScheme.primary else colors.statusIdleBg,
         animationSpec = MotionSpecs.tweenOf(MotionSpecs.sendState, animationsEnabled),
@@ -1075,12 +1234,12 @@ private fun InputBar(
                     modifier = Modifier.testTag(ConversationDetailTestTags.TruncationWarning),
                 )
             }
-            val tooLong = draft.length > ConversationDetailViewModel.MAX_MESSAGE_LENGTH
-            if (draft.isNotEmpty()) {
+            val tooLong = draft.text.length > ConversationDetailViewModel.MAX_MESSAGE_LENGTH
+            if (draft.text.isNotEmpty()) {
                 Text(
                     text = stringResource(
                         R.string.chat_draft_counter,
-                        draft.length,
+                        draft.text.length,
                         ConversationDetailViewModel.MAX_MESSAGE_LENGTH,
                     ),
                     style = MaterialTheme.typography.labelSmall,
@@ -1096,7 +1255,7 @@ private fun InputBar(
                 Text(
                     text = stringResource(
                         R.string.chat_draft_too_long,
-                        draft.length,
+                        draft.text.length,
                         ConversationDetailViewModel.MAX_MESSAGE_LENGTH,
                     ),
                     style = MaterialTheme.typography.bodySmall,

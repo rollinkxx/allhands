@@ -76,6 +76,7 @@ class OpenHandsApiClient(
                 .addPathSegment(conversationId)
                 .addPathSegments("events/search")
                 .addQueryParameter("limit", limit.toString())
+                .addQueryParameter("sort_order", OpenHandsApi.EVENT_SORT_ORDER_NEWEST_FIRST)
                 .apply { pageId?.takeIf { it.isNotBlank() }?.let { addQueryParameter("page_id", it) } }
                 .build(),
             ConversationEventPage.serializer(),

@@ -11,6 +11,7 @@ import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.upload.UploadRejection
 import com.rollinkxx.allhands.data.upload.UploadSource
+import com.rollinkxx.allhands.data.upload.UploadValidation
 import com.rollinkxx.allhands.data.upload.toLocalFailure
 import com.rollinkxx.allhands.ui.requiresReauthentication
 import com.rollinkxx.allhands.ui.toUserMessage
@@ -46,6 +47,7 @@ data class ConversationDetailUiState(
     val isLoadingEarlier: Boolean = false,
     val earlierErrorMessage: String? = null,
     val newMessageCount: Int = 0,
+    val scrollToBottomRequests: Int = 0,
     val expandedGroupIds: Set<String> = emptySet(),
     val expandedToolIds: Set<String> = emptySet(),
     val animateEntryId: String? = null,
@@ -78,6 +80,10 @@ class ConversationDetailViewModel(
     private val optimistic = LinkedHashMap<String, ChatEntry>()
     private val attachments = LinkedHashMap<String, ChatEntry>()
     private val attachmentSources = HashMap<String, UploadSource>()
+    private val attachmentIdByPath = HashMap<String, String>()
+    private val announcementPathByEntryId = HashMap<String, String>()
+    private val announcedUploadPaths = HashSet<String>()
+    private val longestServerText = HashMap<String, KnownServerText>()
     private var olderPageId: String? = null
     private var window = windowStep
     private var metadataPolls = 0
@@ -178,6 +184,7 @@ class ConversationDetailViewModel(
                 lastSentText = trimmed,
                 lastSendSucceeded = false,
                 truncationWarning = null,
+                scrollToBottomRequests = it.scrollToBottomRequests + if (atBottom) 1 else 0,
             )
         }
         publish()
@@ -187,22 +194,34 @@ class ConversationDetailViewModel(
     fun retrySend(entryId: String) {
         val entry = optimistic[entryId] ?: return
         if (entry.state != EntryState.FAILED) return
+        val isAnnouncement = entryId in announcementPathByEntryId
         optimistic[entryId] = entry.copy(state = EntryState.PENDING, failureMessage = null)
-        _uiState.update { it.copy(lastSendSucceeded = false) }
+        if (isAnnouncement) {
+            _uiState.update { it.copy(uploadErrorMessage = null) }
+        } else {
+            _uiState.update { it.copy(lastSendSucceeded = false) }
+        }
         publish()
-        dispatchSend(entryId)
+        dispatchSend(entryId, updateComposer = !isAnnouncement)
     }
 
-    private fun dispatchSend(entryId: String) {
+    private fun dispatchSend(entryId: String, updateComposer: Boolean = true) {
         val entry = optimistic[entryId] ?: return
         val text = entry.body.orEmpty()
         viewModelScope.launch {
-            _uiState.update { it.copy(isSending = true, sendErrorMessage = null) }
+            if (updateComposer) _uiState.update { it.copy(isSending = true, sendErrorMessage = null) }
             when (val result = repository.sendMessage(conversationId, text)) {
                 is ApiResult.Success -> {
                     optimistic[entryId]?.let { optimistic[entryId] = it.copy(state = EntryState.SENT) }
-                    _uiState.update {
-                        it.copy(isSending = false, sendErrorMessage = null, lastSendSucceeded = true)
+                    markAttachmentSent(entryId)
+                    if (updateComposer) {
+                        _uiState.update {
+                            it.copy(isSending = false, sendErrorMessage = null, lastSendSucceeded = true)
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(uploadMessage = "Sent to agent.", uploadErrorMessage = null)
+                        }
                     }
                     publish()
                     refreshEvents(showLoading = false)
@@ -213,17 +232,35 @@ class ConversationDetailViewModel(
                         state = EntryState.FAILED,
                         failureMessage = result.error.toUserMessage(),
                     )
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            sendErrorMessage = result.error.toUserMessage(),
-                            lastSendSucceeded = false,
-                            sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
-                        )
+                    if (updateComposer) {
+                        _uiState.update {
+                            it.copy(
+                                isSending = false,
+                                sendErrorMessage = result.error.toUserMessage(),
+                                lastSendSucceeded = false,
+                                sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                uploadErrorMessage = "Uploaded to workspace, but the message to the " +
+                                    "agent failed: ${result.error.toUserMessage()}",
+                                sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                            )
+                        }
                     }
                     publish()
                 }
             }
+        }
+    }
+
+    private fun markAttachmentSent(entryId: String) {
+        val path = announcementPathByEntryId[entryId] ?: return
+        val attachmentId = attachmentIdByPath[path] ?: return
+        attachments[attachmentId]?.let {
+            attachments[attachmentId] = it.copy(state = EntryState.SENT, failureMessage = null)
         }
     }
 
@@ -232,8 +269,16 @@ class ConversationDetailViewModel(
         if (_uiState.value.isUploading) return
         val entryId = "local-upload-${localId++}"
         attachmentSources[entryId] = source
+        UploadValidation.destinationPath(source.fileName)?.let { attachmentIdByPath[it] = entryId }
         attachments[entryId] = attachmentEntry(entryId, source, EntryState.UPLOADING, null)
-        _uiState.update { it.copy(isUploading = true, uploadMessage = null, uploadErrorMessage = null) }
+        _uiState.update {
+            it.copy(
+                isUploading = true,
+                uploadMessage = null,
+                uploadErrorMessage = null,
+                scrollToBottomRequests = it.scrollToBottomRequests + if (atBottom) 1 else 0,
+            )
+        }
         publish()
         dispatchUpload(entryId)
     }
@@ -259,10 +304,12 @@ class ConversationDetailViewModel(
                     _uiState.update {
                         it.copy(
                             isUploading = false,
-                            uploadMessage = "Uploaded ${source.fileName}.",
+                            uploadMessage = "Uploaded to workspace.",
                             uploadErrorMessage = null,
                         )
                     }
+                    publish()
+                    UploadValidation.destinationPath(source.fileName)?.let { announceUploadedFile(it) }
                 }
 
                 is ApiResult.Failure -> {
@@ -285,6 +332,38 @@ class ConversationDetailViewModel(
             publish()
         }
     }
+
+    /**
+     * A successful upload alone does not tell the agent about the file. Send one visible user
+     * message per relative path; retries of that message never re-upload the file.
+     */
+    private fun announceUploadedFile(relativePath: String) {
+        val announcement = "I attached a file: $relativePath"
+        if (!announcedUploadPaths.add(relativePath)) return
+        if (hasUserMessage(announcement)) return
+
+        val entryId = "local-announcement-${localId++}"
+        announcementPathByEntryId[entryId] = relativePath
+        optimistic[entryId] = ChatEntry(
+            id = entryId,
+            kind = ChatEntryKind.USER,
+            label = "You",
+            body = announcement,
+            timestamp = Instant.ofEpochMilli(nowMillis()).toString(),
+            sender = ChatSender.USER,
+            state = EntryState.PENDING,
+        )
+        _uiState.update {
+            it.copy(scrollToBottomRequests = it.scrollToBottomRequests + if (atBottom) 1 else 0)
+        }
+        publish()
+        dispatchSend(entryId, updateComposer = false)
+    }
+
+    private fun hasUserMessage(text: String): Boolean =
+        events.any { event ->
+            event.toChatEntry().let { it.kind == ChatEntryKind.USER && it.body?.trim() == text }
+        } || optimistic.values.any { it.kind == ChatEntryKind.USER && it.body?.trim() == text }
 
     /** Reports a file that was rejected before any upload started (size, name, readability). */
     fun reportUploadProblem(rejection: UploadRejection) {
@@ -317,7 +396,8 @@ class ConversationDetailViewModel(
             when (val result = repository.loadEvents(conversationId, limit = eventsPerPage, pageId = cursor)) {
                 is ApiResult.Success -> {
                     val known = events.map { it.id }.toHashSet()
-                    val fresh = result.value.items.filter { it.id !in known }
+                    // The newest page arrives first, so a cursor page holds older events.
+                    val fresh = result.value.items.asReversed().filter { it.id !in known }
                     if (fresh.isEmpty()) {
                         olderPageId = null
                     } else {
@@ -363,19 +443,23 @@ class ConversationDetailViewModel(
             is ApiResult.Success -> {
                 val known = events.map { it.id }.toHashSet()
                 val previousEventCount = events.size
-                events = mergeConversationEvents(events, result.value.items)
+                // Server pages are newest first; reverse before merging into display order.
+                events = mergeConversationEvents(events, result.value.items.asReversed())
                 if (olderPageId == null && previousEventCount == 0) {
                     olderPageId = result.value.nextPageId
                 }
                 val appended = newMessageEntriesSince(known)
                 lastEventAtMillis = newestEventMillis()
                 val unread = if (atBottom) 0 else appended
+                val followNewest = atBottom && appended > 0 && previousEventCount > 0
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,
                         errorMessage = null,
                         newMessageCount = current.newMessageCount + unread,
                         animateEntryId = if (appended > 0) newestEntryId() else current.animateEntryId,
+                        scrollToBottomRequests = current.scrollToBottomRequests +
+                            if (followNewest) 1 else 0,
                     )
                 }
                 publish()
@@ -400,7 +484,8 @@ class ConversationDetailViewModel(
             event.id !in knownIds && event.toChatEntry().kind in MESSAGE_KINDS
         }
 
-    private fun newestEntryId(): String? = visibleEntries(events.toChatEntries()).lastOrNull()?.id
+    private fun newestEntryId(): String? =
+        reconcileEntries(events.toChatEntries()).entries.lastOrNull()?.id
 
     private fun newestEventMillis(): Long? = events.mapNotNull { parseEventInstant(it.timestamp) }
         .maxOrNull()
@@ -441,22 +526,92 @@ class ConversationDetailViewModel(
     private fun totalEntryCount(): Int =
         events.size + optimistic.size + attachments.size
 
-    private fun visibleEntries(serverEntries: List<ChatEntry>): List<ChatEntry> {
-        val echoed = serverEntries
-            .filter { it.kind == ChatEntryKind.USER }
-            .mapNotNull { it.body?.trim() }
-            .toHashSet()
+    private data class ReconcileResult(
+        val entries: List<ChatEntry>,
+        val truncationWarning: String?,
+    )
+
+    private data class KnownServerText(
+        val body: String,
+        val truncation: ServerTruncation?,
+    )
+
+    /**
+     * Reconciles local optimistic rows with the server echo. An echo that is a strict prefix of
+     * the sent text keeps the sent text, so the bubble never shrinks after polling. The row is
+     * marked as truncated so the UI can show a warning and copy the full text. The longest text
+     * is remembered per server event id across polls.
+     */
+    private fun reconcileEntries(serverEntries: List<ChatEntry>): ReconcileResult {
+        val server = serverEntries.map { entry ->
+            val known = longestServerText[entry.id] ?: return@map entry
+            if ((entry.body?.length ?: 0) >= known.body.length) {
+                longestServerText.remove(entry.id)
+                entry.copy(truncation = null)
+            } else {
+                entry.copy(body = known.body, truncation = known.truncation)
+            }
+        }.toMutableList()
+        val localOnly = ArrayList<ChatEntry>()
+        var warning = server.firstNotNullOfOrNull { it.truncation }?.let { truncation ->
+            "The server stored ${truncation.storedChars} of ${truncation.fullChars} characters."
+        }
         val iterator = optimistic.entries.iterator()
         while (iterator.hasNext()) {
             val local = iterator.next().value
-            if (local.state == EntryState.SENT && local.body?.trim() in echoed) iterator.remove()
+            if (local.state != EntryState.SENT) {
+                localOnly += local
+                continue
+            }
+            val text = local.body?.trim().orEmpty()
+            if (text.isEmpty()) {
+                localOnly += local
+                continue
+            }
+
+            val exact = server.indexOfLast { it.kind == ChatEntryKind.USER && it.body?.trim() == text }
+            if (exact >= 0) {
+                iterator.remove()
+                continue
+            }
+
+            val longer = server.indexOfLast { entry ->
+                val body = entry.body?.trim()
+                entry.kind == ChatEntryKind.USER && body != null &&
+                    body.length > text.length && body.isNotEmpty() && text.startsWith(body)
+            }
+            if (longer >= 0) {
+                iterator.remove()
+                continue
+            }
+
+            val shorter = server.indexOfLast { entry ->
+                val body = entry.body?.trim()
+                entry.kind == ChatEntryKind.USER && body != null &&
+                    body.isNotEmpty() && body.length < text.length &&
+                    body.length >= MIN_TRUNCATION_MATCH && text.startsWith(body)
+            }
+            if (shorter >= 0) {
+                val echo = server[shorter]
+                val stored = echo.body?.trim()?.length ?: 0
+                val truncation = ServerTruncation(storedChars = stored, fullChars = text.length)
+                longestServerText[echo.id] = KnownServerText(body = text, truncation = truncation)
+                server[shorter] = echo.copy(body = text, truncation = truncation)
+                warning = "The server stored $stored of ${text.length} characters."
+                iterator.remove()
+                continue
+            }
+
+            localOnly += local
         }
-        return serverEntries + optimistic.values + attachments.values
+        return ReconcileResult(server + localOnly + attachments.values, warning)
     }
 
     private fun publish(isLoadingEarlier: Boolean = _uiState.value.isLoadingEarlier) {
         val serverEntries = events.toChatEntries()
-        val all = visibleEntries(serverEntries)
+        val reconciled = reconcileEntries(serverEntries)
+        val all = reconciled.entries
+        // Entries are chronological, so takeLast keeps the newest window; pending rows stay last.
         val visible = all.takeLast(window)
         val expandedGroups = _uiState.value.expandedGroupIds
         val expandedTools = _uiState.value.expandedToolIds
@@ -476,30 +631,9 @@ class ConversationDetailViewModel(
                 activity = activity,
                 isLoadingEarlier = isLoadingEarlier,
                 lastEventAtMillis = lastEventAtMillis,
-                truncationWarning = detectTruncation(serverEntries) ?: it.truncationWarning,
+                truncationWarning = reconciled.truncationWarning,
             )
         }
-    }
-
-    /**
-     * Safety net for the reported 496 character loss: when the server echo is a strict prefix of
-     * what was sent, the difference is surfaced instead of being accepted silently. This is a
-     * heuristic, not proof of where a cut happened.
-     */
-    private fun detectTruncation(serverEntries: List<ChatEntry>): String? {
-        val sent = optimistic.values.filter { it.state == EntryState.SENT }
-        for (local in sent) {
-            val text = local.body?.trim() ?: continue
-            val echo = serverEntries.firstOrNull { entry ->
-                val body = entry.body?.trim()
-                entry.kind == ChatEntryKind.USER && body != null && body.length < text.length && text.startsWith(body)
-            }
-            if (echo != null) {
-                val stored = echo.body?.trim()?.length ?: 0
-                return "The server stored $stored of ${text.length} characters."
-            }
-        }
-        return null
     }
 
     companion object {
@@ -509,6 +643,9 @@ class ConversationDetailViewModel(
         const val MAX_MESSAGE_LENGTH = 20_000
         const val DEFAULT_WINDOW_SIZE = 200
         const val METADATA_POLL_EVERY = 10
+
+        /** Short echoes below this length are still shown, but not treated as a truncation match. */
+        private const val MIN_TRUNCATION_MATCH = 8
         private val MESSAGE_KINDS = setOf(
             ChatEntryKind.USER,
             ChatEntryKind.ASSISTANT,
