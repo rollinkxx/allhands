@@ -2,6 +2,7 @@ package com.rollinkxx.allhands.ui.conversation
 
 import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
+import com.rollinkxx.allhands.data.api.UploadStage
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.testing.FakeConversationFilesRepository
@@ -336,6 +337,38 @@ class ConversationDetailChatTest {
             assertEquals(EntryState.SENT, announcement.state)
             val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
             assertEquals(EntryState.SENT, attachment.state)
+        }
+
+    @Test
+    fun `failed upload verification sends no announcement and shows diagnostics`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository()
+            filesRepository.uploadHandler = { _, _ ->
+                ApiResult.Failure(
+                    ApiError.UploadFailed(
+                        stage = UploadStage.VERIFY_FILE,
+                        host = "sandbox.example.test",
+                        path = "/workspace/project/allhands/uploads/report.txt",
+                        httpStatus = 404,
+                        responseBody = """{"detail":"file not found"}""",
+                        reason = "verification download failed",
+                    ),
+                )
+            }
+            val model = viewModel(repository)
+
+            model.uploadFile(UploadSource.fromBytes("report.txt", "hello".toByteArray()))
+            runCurrent()
+
+            assertTrue("verification failure must not announce", repository.sendCalls.isEmpty())
+            val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.FAILED, attachment.state)
+            val message = model.uiState.value.uploadErrorMessage.orEmpty()
+            assertTrue("host missing: $message", message.contains("sandbox.example.test"))
+            assertTrue("path missing: $message", message.contains("uploads/report.txt"))
+            assertTrue("status missing: $message", message.contains("404"))
+            assertTrue("body missing: $message", message.contains("file not found"))
+            assertTrue("session key leaked: $message", !message.contains("session-key"))
         }
 
     @Test
