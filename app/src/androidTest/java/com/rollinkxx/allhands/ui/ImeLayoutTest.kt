@@ -65,8 +65,8 @@ class ImeLayoutTest {
         composeRule.runOnIdle { inset = 200 }
         val after = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
         assertTrue((after.bottom - after.top).value < (before.bottom - before.top).value)
-        val list = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
+        val last = composeRule.onNodeWithTag(ConversationDetailTestTags.entry("m20")).getBoundsInRoot()
         val bar = composeRule.onNodeWithTag(ConversationDetailTestTags.InputBar).getBoundsInRoot()
-        assertTrue(list.bottom.value <= bar.top.value + 2f)
+        assertTrue(last.bottom.value <= bar.top.value + 2f)
     }
 }
