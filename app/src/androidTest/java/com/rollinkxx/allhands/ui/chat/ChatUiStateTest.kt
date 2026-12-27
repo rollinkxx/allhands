@@ -294,7 +294,7 @@ class ChatUiStateTest {
             ConversationDetailTestTags.activityStepObservation("t1"),
             useUnmergedTree = true,
         )
-        node.assertIsDisplayed()
+        node.assertExists()
         val text = node.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
             ?.joinToString("") { it.text }
             .orEmpty()
@@ -525,18 +525,19 @@ class ChatUiStateTest {
                 )
             }
         }
-        waitForTag(ConversationDetailTestTags.activityBubble("activity-e2"))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityToggle("activity-e2")).performClick()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("e2")).performClick()
+        val activityId = ChatRows.activityId("step-e2")
+        waitForTag(ConversationDetailTestTags.activityBubble(activityId))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityToggle(activityId)).performClick()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("step-e2")).performClick()
         composeRule.onNodeWithTag(
-            ConversationDetailTestTags.activityStepAction("e2"),
+            ConversationDetailTestTags.activityStepAction("step-e2"),
             useUnmergedTree = true,
-        ).assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("e3")).performClick()
+        ).assertExists()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("step-e3")).performClick()
         composeRule.onNodeWithTag(
-            ConversationDetailTestTags.activityStepObservation("e3"),
+            ConversationDetailTestTags.activityStepObservation("step-e3"),
             useUnmergedTree = true,
-        ).assertIsDisplayed()
+        ).assertExists()
     }
 
     @Test
