@@ -44,9 +44,14 @@ interface AgentServerApi {
 }
 
 class OkHttpAgentServerApi(
-    private val httpClient: OkHttpClient = defaultHttpClient(),
+    httpClient: OkHttpClient = defaultHttpClient(),
     private val json: Json = OpenHandsJson,
 ) : AgentServerApi {
+    // Enforce the credential boundary even when a caller injects a client with redirects enabled.
+    private val httpClient = httpClient.newBuilder()
+        .followRedirects(false)
+        .build()
+
 
     override suspend fun workspaceDirectory(
         endpoint: AgentServerEndpoint,
