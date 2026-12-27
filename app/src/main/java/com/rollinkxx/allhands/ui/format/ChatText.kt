@@ -5,7 +5,12 @@ object ChatTextLimits {
     const val TOOL_BODY_CHARS = 2000
     const val COMPACT_LINE_CHARS = 200
     const val MESSAGE_PARAGRAPH_CHARS = 8000
+    const val STEP_BODY_CLOSED_CHARS = 2000
+    const val STEP_BODY_OPEN_CHARS = 8000
 }
+
+fun shouldShowDraftCounter(length: Int, maxLength: Int): Boolean =
+    maxLength > 0 && length >= maxLength * 8 / 10
 
 data class CutText(val text: String, val truncated: Boolean)
 

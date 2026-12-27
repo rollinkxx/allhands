@@ -29,6 +29,15 @@ object RelativeTime {
         }
     }
 
+    fun clockLabel(
+        instant: Instant?,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        if (instant == null) return ""
+        return DateTimeFormatter.ofPattern("HH:mm", locale).format(instant.atZone(zone))
+    }
+
     fun dayLabel(epochDay: Long, today: LocalDate): String {
         val date = LocalDate.ofEpochDay(epochDay)
         return when (date) {
