@@ -57,8 +57,14 @@ class MessageAlwaysInBubbleUiTest {
 
         composeRule.onNodeWithTag(ConversationDetailTestTags.bubble("u1")).assertExists()
         composeRule.onNodeWithTag(ConversationDetailTestTags.bubble("a1")).assertExists()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.entryBody("u1")).assertExists()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.entryBody("a1")).assertExists()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.entryBody("u1"),
+            useUnmergedTree = true,
+        ).assertExists()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.entryBody("a1"),
+            useUnmergedTree = true,
+        ).assertExists()
     }
 
     @Test
