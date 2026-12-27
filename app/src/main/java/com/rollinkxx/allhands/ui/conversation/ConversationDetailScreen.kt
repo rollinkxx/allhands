@@ -85,6 +85,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -561,6 +562,14 @@ fun ConversationDetailScreen(
                 )
                 .fillMaxSize(),
         ) {
+            if (state.isLoadingInitial) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .testTag(ConversationDetailTestTags.Loading),
+                )
+            }
             when {
                 state.isLoading && state.rows.isEmpty() -> ChatSkeleton()
 

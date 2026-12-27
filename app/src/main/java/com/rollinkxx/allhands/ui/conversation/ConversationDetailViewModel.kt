@@ -45,6 +45,7 @@ data class ConversationDetailUiState(
     val totalEntries: Int = 0,
     val windowSize: Int = ConversationDetailViewModel.DEFAULT_WINDOW_SIZE,
     val isLoading: Boolean = true,
+    val isLoadingInitial: Boolean = false,
     val errorMessage: String? = null,
     val isSending: Boolean = false,
     val sendErrorMessage: String? = null,
@@ -700,16 +701,21 @@ class ConversationDetailViewModel(
     }
 
     private suspend fun refreshEvents(showLoading: Boolean) {
-        if (showLoading) _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        if (showLoading) {
+            _uiState.update {
+                it.copy(isLoading = true, isLoadingInitial = true, errorMessage = null)
+            }
+        }
         refreshMetadataIfDue()
         when (val result = repository.loadEvents(conversationId, limit = eventsPerPage)) {
             is ApiResult.Success -> {
                 val known = events.map { it.id }.toHashSet()
                 val previousEventCount = events.size
                 val incoming = if (previousEventCount == 0) {
-                    val (initial, nextPageId) = loadInitialEvents(result.value)
-                    olderPageId = nextPageId
-                    initial
+                    val initial = loadInitialEvents(result.value)
+                    olderPageId = initial.nextPageId
+                    initialPagesLoaded = initial.pagesLoaded
+                    initial.events
                 } else {
                     if (olderPageId == null) olderPageId = result.value.nextPageId
                     // Server pages are newest first; reverse before merging into display order.
@@ -737,6 +743,7 @@ class ConversationDetailViewModel(
             is ApiResult.Failure -> _uiState.update { current ->
                 current.copy(
                     isLoading = false,
+                    isLoadingInitial = false,
                     errorMessage = if (current.entries.isEmpty()) {
                         result.error.toUserMessage()
                     } else {
