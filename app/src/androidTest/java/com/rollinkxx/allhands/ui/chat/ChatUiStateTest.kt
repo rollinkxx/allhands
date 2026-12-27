@@ -282,6 +282,11 @@ class ChatUiStateTest {
             stateWith(*entries).copy(
                 expandedActivityIds = setOf("activity-t1"),
                 expandedStepIds = setOf("t1"),
+                rows = ChatRows.build(
+                    entries.toList(),
+                    expandedActivityIds = setOf("activity-t1"),
+                    expandedStepIds = setOf("t1"),
+                ),
             ),
         )
         waitForTag(ConversationDetailTestTags.activityBubble("activity-t1"))
@@ -522,11 +527,12 @@ class ChatUiStateTest {
         }
         waitForTag(ConversationDetailTestTags.activityBubble("activity-e2"))
         composeRule.onNodeWithTag(ConversationDetailTestTags.activityToggle("activity-e2")).performClick()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("e2")).performClick()
         composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityStepAction("e2"),
             useUnmergedTree = true,
         ).assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityToggle("activity-e3")).performClick()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("e3")).performClick()
         composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityStepObservation("e3"),
             useUnmergedTree = true,

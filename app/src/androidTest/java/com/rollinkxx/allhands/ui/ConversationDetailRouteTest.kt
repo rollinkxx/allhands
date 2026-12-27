@@ -117,9 +117,6 @@ class ConversationDetailRouteTest {
             useUnmergedTree = true,
         ).assertIsDisplayed()
         composeRule.onNodeWithTag(
-            ConversationDetailTestTags.activityToggle(ChatRows.activityId("step-orphan-e4")),
-        ).performClick()
-        composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityStepToggle("step-orphan-e4"),
         ).performClick()
         composeRule.onNodeWithTag(
