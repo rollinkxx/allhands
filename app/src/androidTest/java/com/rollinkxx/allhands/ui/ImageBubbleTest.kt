@@ -27,7 +27,7 @@ class ImageBubbleTest {
         val entry = attachmentEntry("img1", "bubble.png", "image/png", localUri = uri.toString())
         showDetail(composeRule, rows = ChatRows.build(listOf(entry)), entries = listOf(entry))
         composeRule.waitForTag(ConversationDetailTestTags.imageBubble("img1"))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleTime("img1")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleTime("img1"), useUnmergedTree = true).assertIsDisplayed()
         val bubble = composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubble("img1")).getBoundsInRoot()
         val root = composeRule.onRoot().getBoundsInRoot()
         assertTrue((bubble.right - bubble.left).value <= (root.right - root.left).value * 0.8f)

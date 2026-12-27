@@ -41,7 +41,7 @@ class AttachmentThumbnailTest {
     fun pdfKeepsTheFileIcon() {
         val entry = attachmentEntry("a2", "report.pdf", "application/pdf")
         showDetail(composeRule, rows = ChatRows.build(listOf(entry)), entries = listOf(entry))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.attachmentFallback("report.pdf")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.attachmentFallback("report.pdf"), useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -49,6 +49,6 @@ class AttachmentThumbnailTest {
         val entry = attachmentEntry("a3", "missing.png", "image/png", relativePath = "uploads/missing.png")
         showDetail(composeRule, rows = ChatRows.build(listOf(entry)), entries = listOf(entry)) { null }
         composeRule.waitForTag(ConversationDetailTestTags.imageBubblePlaceholder("a3"))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubblePlaceholder("a3")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubblePlaceholder("a3"), useUnmergedTree = true).assertIsDisplayed()
     }
 }

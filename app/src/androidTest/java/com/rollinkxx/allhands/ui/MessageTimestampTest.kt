@@ -39,9 +39,9 @@ class MessageTimestampTest {
     fun everyBubbleShowsOneLocalClock() {
         val entries = listOf(message("m1", "one"), message("m2", "two"))
         showDetail(composeRule, rows = ChatRows.build(entries), entries = entries)
-        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m1")).assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m2")).assertIsDisplayed()
-        assertEquals(1, composeRule.onAllNodesWithTag(ConversationDetailTestTags.messageTime("m1")).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m1"), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m2"), useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(1, composeRule.onAllNodesWithTag(ConversationDetailTestTags.messageTime("m1"), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -56,7 +56,7 @@ class MessageTimestampTest {
         val entries = listOf(message("m1", "one"))
         showDetail(composeRule, rows = ChatRows.build(entries), entries = entries)
         val expected = RelativeTime.clockLabel(Instant.parse("2026-12-26T10:05:00Z"))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m1")).assertTextEquals(expected)
-        assertEquals(1, composeRule.onAllNodesWithTag(ConversationDetailTestTags.messageTime("m1")).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.messageTime("m1"), useUnmergedTree = true).assertTextEquals(expected)
+        assertEquals(1, composeRule.onAllNodesWithTag(ConversationDetailTestTags.messageTime("m1"), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }

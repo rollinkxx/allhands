@@ -29,19 +29,19 @@ class ImageBubbleStatusTest {
     @Test
     fun uploadingShowsProgressOverlay() {
         show(EntryState.UPLOADING)
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleProgress("img2")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleProgress("img2"), useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
     fun uploadedShowsSentLabel() {
         show(EntryState.UPLOADED)
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleSent("img2")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleSent("img2"), useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
     fun failedShowsRetry() {
         show(EntryState.FAILED)
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleFailed("img2")).assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleRetry("img2")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleFailed("img2"), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleRetry("img2"), useUnmergedTree = true).assertIsDisplayed()
     }
 }

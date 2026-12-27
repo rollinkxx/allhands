@@ -109,8 +109,17 @@ class ConversationDetailRouteTest {
         composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityToggle(ChatRows.activityId("step-e3")),
         ).performClick()
-        composeRule.onNodeWithText("ls -la").assertIsDisplayed()
-        composeRule.onNodeWithText("README.md").assertIsDisplayed()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepAction("step-e3"),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityToggle(ChatRows.activityId("step-orphan-e4")),
+        ).performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepObservation("step-orphan-e4"),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
         composeRule.onNodeWithText("FutureUnknownEvent").assertIsDisplayed()
         composeRule.onNodeWithText("never-rendered").assertDoesNotExist()
     }

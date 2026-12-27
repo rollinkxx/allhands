@@ -29,9 +29,9 @@ class ImageBubbleRestoreTest {
         showDetail(composeRule, rows = ChatRows.build(listOf(entry)), entries = listOf(entry)) {
             gate.await()
         }
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubblePlaceholder("img3")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubblePlaceholder("img3"), useUnmergedTree = true).assertIsDisplayed()
         gate.complete(bytes)
         composeRule.waitForTag(ConversationDetailTestTags.imageBubbleImage("img3"))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleImage("img3")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubbleImage("img3"), useUnmergedTree = true).assertIsDisplayed()
     }
 }

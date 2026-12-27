@@ -17,7 +17,9 @@ import java.io.File
 import java.io.FileOutputStream
 
 fun ComposeContentTestRule.waitForTag(tag: String, timeoutMillis: Long = 5_000) {
-    waitUntil(timeoutMillis) { onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    waitUntil(timeoutMillis) {
+        onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
 }
 
 fun imageUri(context: Context, name: String = "image.png", width: Int = 200, height: Int = 100): Uri {

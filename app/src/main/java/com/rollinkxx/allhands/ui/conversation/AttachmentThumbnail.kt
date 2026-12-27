@@ -136,9 +136,7 @@ fun ImageAttachmentBubble(
     val bitmap = state.bitmap
     val ratio = bitmap?.let { it.width.toFloat() / it.height.toFloat() } ?: (4f / 3f)
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(ConversationDetailTestTags.imageBubble(entry.id)),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         val width = maxWidth * 0.78f
         Box(
@@ -147,7 +145,8 @@ fun ImageAttachmentBubble(
                 .aspectRatio(ratio)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF1B1B1B))
-                .clickable(enabled = bitmap != null) { bitmap?.let(onOpenImage) },
+                .clickable(enabled = bitmap != null) { bitmap?.let(onOpenImage) }
+                .testTag(ConversationDetailTestTags.imageBubble(entry.id)),
         ) {
             if (bitmap != null) {
                 Image(
