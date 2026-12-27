@@ -539,6 +539,7 @@ fun ConversationDetailScreen(
                         item(key = "bottom_spacer") {
                             Spacer(
                                 Modifier
+                                    .fillMaxWidth()
                                     .height(8.dp)
                                     .testTag(ConversationDetailTestTags.BottomSentinel),
                             )
