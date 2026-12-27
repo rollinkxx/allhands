@@ -1,0 +1,71 @@
+[
+ {
+  "id": "1e1f208d978246e5a41259a5e12b937f",
+  "created_by_user_id": "af86078f-fc77-4533-9be4-9785e04c66a0",
+  "sandbox_id": "2XaZoAsvGsAOZihsQ2xr9t",
+  "selected_repository": "rollinkxx/allhands",
+  "selected_branch": "main",
+  "git_provider": "github",
+  "git_provider_id": 2,
+  "title": "OT allhands",
+  "title_generation": null,
+  "trigger": "gui",
+  "pr_number": [],
+  "pull_requests": [],
+  "additional_repositories": [],
+  "llm_model": "openhands/deepseek-v4.1-flash",
+  "agent_kind": "openhands",
+  "metrics": {
+   "model_name": "default",
+   "accumulated_cost": 0.0,
+   "max_budget_per_task": null,
+   "accumulated_token_usage": {
+    "model": "",
+    "prompt_tokens": 65768138,
+    "completion_tokens": 241570,
+    "cache_read_tokens": 64790186,
+    "cache_write_tokens": 0,
+    "reasoning_tokens": 0,
+    "context_window": 1000000,
+    "per_turn_token": 206717,
+    "response_id": ""
+   },
+   "cost_by_currency": {}
+  },
+  "parent_conversation_id": null,
+  "sub_conversation_ids": [],
+  "public": null,
+  "tags": {
+   "archiveworkspacepath": "/workspace/project",
+   "repo_name": "rollinkxx/allhands",
+   "git_provider": "github",
+   "selected_branch": "main",
+   "clientsource": "agentcanvas",
+   "pinned": "true"
+  },
+  "created_at": "2026-12-26T15:13:03.621434Z",
+  "updated_at": "2026-12-27T08:56:00.824663Z",
+  "sandbox_status": "RUNNING",
+  "execution_status": "running",
+  "conversation_url": "https://cqosfwgxjmskbshb.prod-runtime.all-hands.dev/api/conversations/1e1f208d978246e5a41259a5e12b937f",
+  "conversation_ui_url": "https://app.all-hands.dev/canvas/conversations/1e1f208d978246e5a41259a5e12b937f",
+  "session_api_key": "7de9438dc78445b0ac0fe56065a6dbf9",
+  "acp_available_models": [],
+  "acp_supports_runtime_model_switch": false,
+  "acp_server": null,
+  "repositories": [
+   {
+    "repository": "rollinkxx/allhands",
+    "branch": "main",
+    "git_provider": "github",
+    "git_provider_id": 2,
+    "folder": "allhands",
+    "path": "/workspace/project/allhands",
+    "status": "cloned",
+    "error": null,
+    "primary": true
+   }
+  ],
+  "launched_agent_profile": null
+ }
+]
