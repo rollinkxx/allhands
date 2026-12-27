@@ -162,7 +162,9 @@ class ConversationDetailViewModel(
 
     fun toggleActivity(activityId: String) {
         _uiState.update { current ->
-            if (activityId in current.expandedActivityIds) {
+            val row = current.rows.firstOrNull { it.id == activityId } as? ChatRow.ActivityBubble
+            val expanded = row?.expanded ?: (activityId in current.expandedActivityIds)
+            if (expanded) {
                 current.copy(
                     expandedActivityIds = current.expandedActivityIds - activityId,
                     collapsedActivityIds = current.collapsedActivityIds + activityId,
