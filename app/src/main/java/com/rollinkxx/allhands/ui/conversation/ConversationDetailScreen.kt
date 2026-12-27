@@ -22,6 +22,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Box
@@ -531,6 +533,13 @@ fun ConversationDetailScreen(
     ) { padding ->
         val colors = MaterialTheme.allHandsColors
         val layoutDirection = LocalLayoutDirection.current
+        val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+        val navigationBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val bottomInset = inputBarPadding(
+            scaffoldBottom = padding.calculateBottomPadding(),
+            imeBottom = imeBottom,
+            navigationBottom = navigationBottom,
+        ).calculateBottomPadding()
         Box(
             modifier = Modifier
                 .padding(
@@ -592,7 +601,7 @@ fun ConversationDetailScreen(
                             start = 12.dp,
                             top = 12.dp,
                             end = 12.dp,
-                            bottom = 12.dp + padding.calculateBottomPadding(),
+                            bottom = 12.dp + bottomInset,
                         ),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -648,7 +657,7 @@ fun ConversationDetailScreen(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(16.dp)
-                            .padding(bottom = padding.calculateBottomPadding()),
+                            .padding(bottom = bottomInset),
                         enter = fadeIn(tween(MotionSpecs.fabEnter.duration(animationsEnabled))) +
                             scaleIn(
                                 animationSpec = MotionSpecs.fabEnterSpring(),
