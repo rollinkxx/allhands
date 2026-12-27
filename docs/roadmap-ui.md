@@ -31,8 +31,9 @@ changing the timeline architecture.
 - System back closes an overlay first, then navigates. Detail and new conversation install one
   route-level handler. The list does not intercept back, so back from the list leaves the app.
 - Upload is a four-phase state machine: `RESOLVING`, `WORKSPACE`, `UPLOADING`, `VERIFYING`.
-  Timeouts are 15 s, 15 s, 120 s, and 20 s. The user can cancel, and byte progress is throttled to
-  four updates per second.
+  Timeouts are 30 s, 60 s, 120 s, and 20 s. Resolve and workspace timeouts retry once after one
+  second; upload and verify never retry automatically. The user can cancel, and byte progress is
+  throttled to four updates per second.
 - Verification uses one `Range: bytes=0-0` request. The client never sends `HEAD` and never falls
   back to a full GET. A server that ignores Range produces `uploaded to workspace, not verified`.
 - Attachment rows show a paperclip, name, size, relative `uploads/...` path, state, and retry.
@@ -94,6 +95,8 @@ changing the timeline architecture.
 
 ## M1. Interactive timeline
 
+Status: implemented on `feat/m1-interactive-timeline`.
+
 ### Goal
 
 Turn the event stream into readable steps with reasoning, tool results, risks, critics, and
@@ -114,6 +117,17 @@ notices, while making new event kinds cheap to add.
 - Merge `SecurityAnalysisEvent.risks[actionId]` into a risk chip, and `critic_result` into a badge.
 - Render notices for interrupt, pause, errors, condensation, and blocked hooks.
 - Hide `SystemPromptEvent`, `LLMCompletionLogEvent`, `TokenEvent`, and `StreamingDeltaEvent`.
+- Group consecutive steps into one activity bubble. The bubble shows the latest tool label, step
+  count, and last status. It stays open while the agent works and closes when the agent stops.
+- Show local `HH:mm` on every message bubble. Day separators stay unchanged.
+- Show image attachments as image bubbles with local preview, upload progress, sent/failed state,
+  retry, and a full-screen zoom viewer. Non-image files keep the file row.
+- Long-press a conversation for open, rename, and delete. Delete asks for confirmation and removes
+  the row only after success. Rename validates non-empty text up to 120 characters.
+- Compact the composer: the draft counter appears only at 80 percent of the limit, the attach
+  action shares the input row, and upload errors appear only on the attachment row.
+- Use one IME inset source: `adjustResize` plus Scaffold insets, without `imePadding` on the input
+  bar.
 
 ### Acceptance
 
@@ -123,6 +137,13 @@ notices, while making new event kinds cheap to add.
 - Reasoning, empty reasoning, and absent fields each have a test.
 - Redacted thinking and encrypted reasoning are never rendered.
 - New unknown kinds produce one aggregate row, not one row per event.
+- Five consecutive steps produce one activity bubble with count five.
+- A new step updates the same bubble without adding a bubble.
+- The last activity bubble closes after the agent stops.
+- Image bubbles show progress, sent, failed, retry, restore, and viewer states.
+- Long-press actions open, rename, and delete with confirmation.
+- The composer height does not change for a short draft.
+- The list shrinks with a simulated IME inset and leaves no gap above the input bar.
 
 ### Risks
 
@@ -197,7 +218,7 @@ Show the work behind the conversation and manage conversations without a WebView
 - Changes tab from git changes and per-file diff.
 - Details tab with model, sandbox, metrics, tokens, cost, and pull requests.
 - Start task stepper with all nine statuses and recovery from start-task search.
-- Rename, delete with confirmation, and export to SAF.
+- Export to SAF.
 - Optional: repository and branch picker.
 - Optional: per-conversation LLM profile switch.
 
@@ -206,7 +227,6 @@ Show the work behind the conversation and manage conversations without a WebView
 - Every tab has loading, empty, error, and success states.
 - Binary files show metadata only.
 - Diff rendering is capped with an explicit open action.
-- Delete removes the row only after success and always asks first.
 - Start task `ERROR` shows detail and never retries automatically.
 
 ### Risks
@@ -331,3 +351,19 @@ Local gates:
 
 CI runs the same quality job plus emulator API 26 and API 36, and reports whether
 `LiveApiSmokeTest` is `EXECUTED`.
+
+
+## Release notes
+
+### v0.2.3 (M1)
+
+- Interactive timeline: activity bubbles, step pairing, reasoning, risk and critic decorations,
+  unknown-event groups, and no raw internal event rows.
+- Message bubbles show local `HH:mm`.
+- Image attachments render as image bubbles with progress, sent/failed state, retry, restore, and a
+  zoom viewer.
+- Conversation long-press actions: open, rename, and delete with confirmation.
+- Upload resolve and workspace timeouts are 30 s and 60 s with one retry on timeout.
+- Upload errors appear only on the attachment row.
+- Composer is compact and uses a single IME inset source.
+- Moved from M3: rename and delete with confirmation.
