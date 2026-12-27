@@ -1026,12 +1026,14 @@ private fun ActivityBubbleCard(
                 modifier = Modifier.testTag(ConversationDetailTestTags.activityCount(row.id)),
             )
             Spacer(Modifier.width(6.dp))
-            Text(
-                text = status.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-                modifier = Modifier.testTag(ConversationDetailTestTags.activityStatus(row.id)),
-            )
+            status.displayLabel?.let { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    modifier = Modifier.testTag(ConversationDetailTestTags.activityStatus(row.id)),
+                )
+            }
             Text(text = if (row.expanded) "▴" else "▾", color = colors.textSecondary)
         }
         if (row.expanded) {
@@ -1072,19 +1074,31 @@ private fun ActivityStepRow(
                 .clickable(onClick = onToggle)
                 .testTag(ConversationDetailTestTags.activityStepToggle(entry.id)),
         ) {
-            Text(
-                text = step.title,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = step.status.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                step.toolName?.let { tool ->
+                    Text(
+                        text = tool,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = step.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            step.status.displayLabel?.let { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
             Text(text = if (expanded) "▴" else "▾", color = colors.textSecondary)
         }
         if (expanded) {
@@ -1268,6 +1282,7 @@ private fun StepTextBlock(
 
 @Composable
 private fun StepStatusChip(status: StepStatus, entryId: String) {
+    val label = status.displayLabel ?: return
     val colors = MaterialTheme.allHandsColors
     val background = when (status) {
         StepStatus.DONE -> colors.statusIdleBg
@@ -1285,7 +1300,7 @@ private fun StepStatusChip(status: StepStatus, entryId: String) {
         modifier = Modifier.testTag(ConversationDetailTestTags.stepStatus(entryId)),
     ) {
         Text(
-            text = status.label,
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = colors.textSecondary,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
