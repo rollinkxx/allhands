@@ -80,6 +80,7 @@ object TimelineBuilder {
                     builder.action = event
                     builder.actionTimestamp = event.timestamp
                     builder.title = event.stepTitle()
+                    builder.toolName = event.toolName?.takeIf { it.isNotBlank() }
                     builder.reasoning = ReasoningExtractor.extract(event)
                     builder.actionBody = event.actionBody()
                     builder.securityRisk = event.securityRiskText()
@@ -109,7 +110,12 @@ object TimelineBuilder {
                         val orphan = addStep(orphanKey, event)
                         orphan.observation = event
                         orphan.observationTimestamp = event.timestamp
-                        orphan.title = event.toolName?.takeIf { it.isNotBlank() } ?: "Observation"
+                        orphan.title = event.observationBody()
+                            ?.lineSequence()
+                            ?.firstOrNull()
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Hasil"
                         orphan.observationBody = event.observationBody()
                         orphan.status = if (windowTruncated) {
                             StepStatus.RESULT_WITHOUT_STEP
@@ -182,7 +188,8 @@ object TimelineBuilder {
     private class StepBuilder(val key: String, first: ConversationEvent) {
         var action: ConversationEvent? = null
         var observation: ConversationEvent? = null
-        var title: String = first.toolName?.takeIf { it.isNotBlank() } ?: "Action"
+        var title: String = first.toolName?.takeIf { it.isNotBlank() } ?: "Aksi"
+        var toolName: String? = first.toolName?.takeIf { it.isNotBlank() }
         var reasoning: ReasoningInfo = ReasoningInfo(text = null, empty = true)
         var actionBody: String? = null
         var observationBody: String? = null
@@ -206,6 +213,7 @@ object TimelineBuilder {
                 actionBody = actionBody,
                 observationBody = observationBody,
                 status = status,
+                toolName = toolName,
                 securityRisk = securityRisk,
                 critic = critic,
                 actionTimestamp = actionTimestamp,
@@ -217,11 +225,22 @@ object TimelineBuilder {
     private fun ConversationEvent.actionKey(): String? =
         actionId?.takeIf { it.isNotBlank() } ?: toolCallId?.takeIf { it.isNotBlank() }
 
-    private fun ConversationEvent.stepTitle(): String =
-        summary?.takeIf { it.isNotBlank() }
-            ?: toolName?.takeIf { it.isNotBlank() }
-            ?: action?.string("kind")?.takeIf { it.isNotBlank() }
-            ?: "Action"
+    private fun ConversationEvent.stepTitle(): String {
+        val command = action?.string("command")
+        val path = action?.string("path")
+        val question = action?.string("question")
+        val tool = toolName?.trim()?.lowercase()
+        return when {
+            tool == "terminal" && !command.isNullOrBlank() -> command.lineSequence().first().trim()
+            tool == "file_editor" && !path.isNullOrBlank() -> path
+            tool == "ask" && !question.isNullOrBlank() -> question
+            !summary.isNullOrBlank() -> summary.trim()
+            !command.isNullOrBlank() -> command.lineSequence().first().trim()
+            !path.isNullOrBlank() -> path
+            !question.isNullOrBlank() -> question
+            else -> action?.string("kind")?.takeIf { it.isNotBlank() } ?: "Aksi"
+        }
+    }
 
     private fun ConversationEvent.actionBody(): String? {
         val command = action?.string("command")

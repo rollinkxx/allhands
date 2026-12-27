@@ -14,7 +14,8 @@ class StepPairingTest {
             ),
         )
         val step = entries.single().step!!
-        assertEquals("List files", step.title)
+        assertEquals("ls", step.title)
+        assertEquals("terminal", step.toolName)
         assertEquals("ls", step.actionBody)
         assertEquals("README.md", step.observationBody)
         assertEquals(StepStatus.DONE, step.status)

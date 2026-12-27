@@ -171,6 +171,7 @@ object ConversationDetailTestTags {
     const val ExecutionChip = "conversation_detail_execution_chip"
 
     fun entry(id: String): String = "conversation_detail_entry_$id"
+    fun bubble(id: String): String = "conversation_detail_bubble_$id"
     fun day(epochDay: Long): String = "conversation_detail_day_$epochDay"
     fun status(id: String): String = "conversation_detail_status_$id"
     fun retrySend(id: String): String = "conversation_detail_retry_send_$id"
@@ -817,6 +818,7 @@ private fun MessageRow(
     val copyMessage = stringResource(R.string.chat_copy)
 
     val content: @Composable () -> Unit = {
+        Box(modifier = Modifier.testTag(ConversationDetailTestTags.entry(entry.id))) {
         Column(
             modifier = Modifier
                 .clip(
@@ -851,7 +853,7 @@ private fun MessageRow(
                         },
                     )
                 }
-                .testTag(ConversationDetailTestTags.entry(entry.id))
+                .testTag(ConversationDetailTestTags.bubble(entry.id))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -934,12 +936,17 @@ private fun MessageRow(
                 )
             }
         }
+        }
     }
 
     val animated = @Composable {
         if (animate && animationsEnabled) {
             AnimatedVisibility(
-                visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false) },
+                visibleState = remember {
+                    androidx.compose.animation.core.MutableTransitionState(false).apply {
+                        targetState = true
+                    }
+                },
                 enter = fadeIn(tween(MotionSpecs.messageEnter.duration(true))) +
                     slideInVertically(
                         animationSpec = MotionSpecs.tweenOf<IntOffset>(MotionSpecs.messageEnter, true),
@@ -1024,12 +1031,14 @@ private fun ActivityBubbleCard(
                 modifier = Modifier.testTag(ConversationDetailTestTags.activityCount(row.id)),
             )
             Spacer(Modifier.width(6.dp))
-            Text(
-                text = status.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-                modifier = Modifier.testTag(ConversationDetailTestTags.activityStatus(row.id)),
-            )
+            status.displayLabel?.let { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    modifier = Modifier.testTag(ConversationDetailTestTags.activityStatus(row.id)),
+                )
+            }
             Text(text = if (row.expanded) "▴" else "▾", color = colors.textSecondary)
         }
         if (row.expanded) {
@@ -1070,19 +1079,31 @@ private fun ActivityStepRow(
                 .clickable(onClick = onToggle)
                 .testTag(ConversationDetailTestTags.activityStepToggle(entry.id)),
         ) {
-            Text(
-                text = step.title,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = step.status.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                step.toolName?.let { tool ->
+                    Text(
+                        text = tool,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = step.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            step.status.displayLabel?.let { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+            }
             Text(text = if (expanded) "▴" else "▾", color = colors.textSecondary)
         }
         if (expanded) {
@@ -1138,6 +1159,15 @@ private fun StepCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
+                step.toolName?.let { tool ->
+                    Text(
+                        text = tool,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     text = step.title,
                     style = MaterialTheme.typography.labelLarge,
@@ -1266,6 +1296,7 @@ private fun StepTextBlock(
 
 @Composable
 private fun StepStatusChip(status: StepStatus, entryId: String) {
+    val label = status.displayLabel ?: return
     val colors = MaterialTheme.allHandsColors
     val background = when (status) {
         StepStatus.DONE -> colors.statusIdleBg
@@ -1283,7 +1314,7 @@ private fun StepStatusChip(status: StepStatus, entryId: String) {
         modifier = Modifier.testTag(ConversationDetailTestTags.stepStatus(entryId)),
     ) {
         Text(
-            text = status.label,
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = colors.textSecondary,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1362,11 +1393,15 @@ private fun UnknownGroupRow(row: ChatRow.UnknownGroup) {
 @Composable
 private fun NoticeRow(row: ChatRow.Notice) {
     val colors = MaterialTheme.allHandsColors
+    Box(modifier = Modifier.testTag(ConversationDetailTestTags.entry(row.entry.id))) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp)
-            .testTag(ConversationDetailTestTags.entry(row.entry.id)),
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.assistantCard)
+            .testTag(ConversationDetailTestTags.bubble(row.entry.id))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
@@ -1381,6 +1416,7 @@ private fun NoticeRow(row: ChatRow.Notice) {
                 color = colors.textSecondary,
             )
         }
+    }
     }
 }
 

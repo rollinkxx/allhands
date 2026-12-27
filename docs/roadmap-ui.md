@@ -251,6 +251,45 @@ turning the first screen into a coding log.
 - The three-message rule is a product choice, not a server guarantee. A conversation with fewer
   than three messages stops when the server runs out of pages.
 
+## M1.3. Chat polish
+
+Status: implemented on `feat/m1.3-chat-polish`.
+
+### Goal
+
+Make the timeline read like a conversation, not a debug log.
+
+### Changes
+
+- Every user and assistant message renders inside a bubble with a background different from the
+  screen, rounded corners, padding, and a clock. Notices also use a bubble surface instead of naked
+  text.
+- The message enter animation now targets visible state, so the bubble cannot stay hidden while its
+  avatar is shown.
+- Activity bubbles auto-open only while the agent is working. A user expansion or collapse is
+  stored separately and wins over later polls.
+- Step rows show only `selesai`, `gagal`, `ditolak`, and `dibatalkan`. Technical statuses such as
+  `di luar jendela` and `hasil tanpa langkah` have no display label.
+- Step titles use the action summary: first command line for terminal, path for file_editor,
+  question for ask, then summary, command, path, question, or action kind. The tool name is a small
+  label above the title.
+- Blank agent rows never become message rows, and `MessageRow` refuses to render a blank body.
+
+### Acceptance
+
+- `MessageAlwaysInBubbleTest` and `MessageAlwaysInBubbleUiTest` prove message bubbles exist and use
+  a different background from the screen.
+- `ActivityBubbleCollapsedWhenIdleTest` proves the bubble closes when the agent is idle.
+- `ActivityBubbleUserToggleWinsTest` proves user expansion and collapse survive later polls.
+- `NoTechnicalStatusInStepsTest` proves technical statuses have no display label.
+- `StepTitleIsSummaryTest` proves terminal, file_editor, and ask titles use action summaries.
+- `NoAvatarWithoutBubbleTest` proves blank agent rows never become message rows.
+
+### Risks
+
+- A notice with a long body now takes more vertical space because it is a bubble.
+- Tool-specific title rules are a product choice; unknown tools fall back to summary or action kind.
+
 ## M2. Real time and live controls
 
 ### Goal
@@ -449,6 +488,14 @@ CI runs the same quality job plus emulator API 26 and API 36, and reports whethe
 
 
 ## Release notes
+
+### v0.3.3 (M1.3)
+
+- Messages always render inside bubbles; notices use a bubble surface too.
+- Activity bubbles auto-open only while the agent works, and user toggles win.
+- Technical step statuses are hidden from the timeline.
+- Step titles use action summaries; tool names are small labels.
+- Blank agent rows never render an avatar without a bubble.
 
 ### v0.3.2 (M1.2)
 

@@ -8,15 +8,18 @@ import org.junit.Test
 
 class StepCardTest {
     @Test
-    fun `title falls back from summary to tool name to action kind`() {
-        val summary = TimelineBuilder.build(listOf(actionEvent("a1", summary = "Summary"))).single()
+    fun `title uses the action summary instead of the tool name`() {
+        val terminal = TimelineBuilder.build(listOf(actionEvent("a1", summary = "Summary"))).single()
+        assertEquals("ls", terminal.step?.title)
+        assertEquals("terminal", terminal.step?.toolName)
+
+        val summary = TimelineBuilder.build(
+            listOf(actionEvent("a2", summary = "Summary", toolName = "other")),
+        ).single()
         assertEquals("Summary", summary.step?.title)
 
-        val tool = TimelineBuilder.build(listOf(actionEvent("a2", summary = null, toolName = "terminal"))).single()
-        assertEquals("terminal", tool.step?.title)
-
         val kind = TimelineBuilder.build(listOf(actionEvent("a3", summary = null, toolName = null))).single()
-        assertEquals("ExecuteBash", kind.step?.title)
+        assertEquals("ls", kind.step?.title)
     }
 
     @Test

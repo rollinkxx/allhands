@@ -1,14 +1,14 @@
 package com.rollinkxx.allhands.ui.conversation
 
-enum class StepStatus(val label: String) {
-    DONE("selesai"),
-    FAILED("gagal"),
-    REJECTED("ditolak"),
-    CANCELLED("dibatalkan"),
-    WAITING("menunggu hasil"),
-    RESULT_NOT_FOUND("hasil tidak ditemukan"),
-    OUTSIDE_WINDOW("di luar jendela"),
-    RESULT_WITHOUT_STEP("hasil tanpa langkah"),
+enum class StepStatus(val label: String, val displayLabel: String?) {
+    DONE("selesai", "selesai"),
+    FAILED("gagal", "gagal"),
+    REJECTED("ditolak", "ditolak"),
+    CANCELLED("dibatalkan", "dibatalkan"),
+    WAITING("menunggu hasil", null),
+    RESULT_NOT_FOUND("hasil tidak ditemukan", null),
+    OUTSIDE_WINDOW("di luar jendela", null),
+    RESULT_WITHOUT_STEP("hasil tanpa langkah", null),
 }
 
 data class ReasoningInfo(
@@ -23,6 +23,7 @@ data class StepInfo(
     val actionBody: String?,
     val observationBody: String?,
     val status: StepStatus,
+    val toolName: String? = null,
     val securityRisk: String? = null,
     val critic: String? = null,
     val actionTimestamp: String? = null,
