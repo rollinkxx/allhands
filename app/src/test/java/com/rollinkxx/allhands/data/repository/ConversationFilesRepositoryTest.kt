@@ -4,6 +4,8 @@ import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.LocalFailure
 import com.rollinkxx.allhands.data.api.model.AppConversation
+import com.rollinkxx.allhands.data.upload.UploadOutcome
+import com.rollinkxx.allhands.data.upload.UploadPhase
 import com.rollinkxx.allhands.data.upload.UploadRules
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.testing.FakeAgentServerApi
@@ -147,7 +149,7 @@ class ConversationFilesRepositoryTest {
 
         val result = repository().uploadFile(conversationId, source)
 
-        assertEquals(ApiResult.Success(Unit), result)
+        assertEquals(ApiResult.Success(UploadOutcome(verified = true)), result)
         assertEquals(1, agentServer.workspaceCalls.size)
         val (endpoint, sessionKey) = agentServer.workspaceCalls.single()
         assertEquals("https://sandbox.prod-runtime.all-hands.dev/", endpoint.baseUrl.toString())
@@ -159,6 +161,27 @@ class ConversationFilesRepositoryTest {
         assertEquals(5L, upload.source.lengthBytes)
         assertEquals("text/plain", upload.source.contentType)
         assertEquals("hello", upload.source.openStream().bufferedReader().use { it.readText() })
+    }
+
+    @Test
+    fun `upload reports every stage in order`() = runTest {
+        api.conversationsResult = ApiResult.Success(listOf(conversation()))
+        val phases = mutableListOf<UploadPhase>()
+
+        repository().uploadFile(
+            conversationId,
+            UploadSource.fromBytes("report.txt", "hello".encodeToByteArray()),
+        ) { progress -> phases += progress.phase }
+
+        assertEquals(
+            listOf(
+                UploadPhase.RESOLVING,
+                UploadPhase.WORKSPACE,
+                UploadPhase.UPLOADING,
+                UploadPhase.VERIFYING,
+            ),
+            phases,
+        )
     }
 
     @Test

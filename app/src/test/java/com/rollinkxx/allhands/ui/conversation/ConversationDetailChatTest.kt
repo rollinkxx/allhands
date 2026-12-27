@@ -4,6 +4,7 @@ import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.UploadStage
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.data.upload.UploadOutcome
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.testing.FakeConversationFilesRepository
 import com.rollinkxx.allhands.testing.FakeConversationRepository
@@ -311,14 +312,15 @@ class ConversationDetailChatTest {
             assertEquals(1, filesRepository.uploadCalls.size)
             assertEquals(1, repository.sendCalls.size)
             assertTrue(
-                model.uiState.value.entries.any {
+                "the transport announcement must not become a second bubble",
+                model.uiState.value.entries.none {
                     it.kind == ChatEntryKind.USER && it.body?.contains("uploads/notes.txt") == true
                 },
             )
         }
 
     @Test
-    fun `successful upload sends one visible message with the relative path`() =
+    fun `successful upload announces the relative path without a transport bubble`() =
         runTest(mainDispatcherRule.dispatcher) {
             val repository = FakeConversationRepository()
             val model = viewModel(repository)
@@ -331,12 +333,14 @@ class ConversationDetailChatTest {
                 listOf("conv_1" to "I attached a file: uploads/report.txt"),
                 repository.sendCalls,
             )
-            val announcement = model.uiState.value.entries.single {
-                it.kind == ChatEntryKind.USER && it.body?.contains("uploads/report.txt") == true
-            }
-            assertEquals(EntryState.SENT, announcement.state)
             val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
             assertEquals(EntryState.SENT, attachment.state)
+            assertEquals("uploads/report.txt", attachment.attachment?.relativePath)
+            assertTrue(
+                model.uiState.value.entries.none {
+                    it.kind == ChatEntryKind.USER && it.body?.contains("uploads/report.txt") == true
+                },
+            )
         }
 
     @Test
@@ -399,17 +403,17 @@ class ConversationDetailChatTest {
 
             assertEquals(1, filesRepository.uploadCalls.size)
             assertEquals(1, repository.sendCalls.size)
-            val failed = model.uiState.value.entries.single {
-                it.kind == ChatEntryKind.USER && it.body?.contains("uploads/report.txt") == true
-            }
-            assertEquals(EntryState.FAILED, failed.state)
-            assertNotNull(failed.failureMessage)
             val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
             assertEquals(EntryState.UPLOADED, attachment.state)
+            assertNotNull(attachment.failureMessage)
             assertNotNull(model.uiState.value.uploadErrorMessage)
+            assertTrue(
+                "the failed announcement must not become a user bubble",
+                model.uiState.value.entries.none { it.kind == ChatEntryKind.USER },
+            )
 
             repository.sendHandler = { _, _ -> ApiResult.Success(Unit) }
-            model.retrySend(failed.id)
+            model.retryAttachment(attachment.id)
             runCurrent()
 
             assertEquals("retry must not upload again", 1, filesRepository.uploadCalls.size)
@@ -489,7 +493,7 @@ class ConversationDetailChatTest {
             assertNotNull(failed.failureMessage)
             assertEquals(1, filesRepository.uploadCalls.size)
 
-            filesRepository.uploadHandler = { _, _ -> ApiResult.Success(Unit) }
+            filesRepository.uploadHandler = { _, _ -> ApiResult.Success(UploadOutcome(verified = true)) }
             model.retryUpload(failed.id)
             runCurrent()
 
