@@ -70,6 +70,35 @@ class OkHttpAgentServerApiTest {
     }
 
     @Test
+    fun `injected client cannot re-enable redirects for session credentials`() = runBlocking {
+        val redirectServer = MockWebServer()
+        redirectServer.start()
+        redirectServer.enqueue(
+            MockResponse(code = 200, body = """{"workspace":{"working_dir":"/tmp"}}"""),
+        )
+        try {
+            server.enqueue(
+                MockResponse(
+                    code = 302,
+                    headers = headersOf("Location", redirectServer.url("/capture").toString()),
+                ),
+            )
+            val permissiveClient = okhttp3.OkHttpClient.Builder()
+                .followRedirects(true)
+                .build()
+            val injectedApi = OkHttpAgentServerApi(httpClient = permissiveClient)
+
+            val result = injectedApi.workspaceDirectory(endpoint, sessionKey)
+
+            assertTrue("injected client's redirect setting must be overridden", result is ApiResult.Failure)
+            assertEquals(0, redirectServer.requestCount)
+            assertEquals(sessionKey, server.takeRequest().headers["X-Session-API-Key"])
+        } finally {
+            redirectServer.close()
+        }
+    }
+
+    @Test
     fun `download does not follow redirects to another host`() = runBlocking {
         val redirectServer = MockWebServer()
         redirectServer.start()
