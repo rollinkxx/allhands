@@ -31,6 +31,7 @@ class FakeConversationRepository : ConversationRepository {
         titleQuery: String?,
         pageId: String?,
         limit: Int,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> = searchResult
 
     override suspend fun loadEvents(

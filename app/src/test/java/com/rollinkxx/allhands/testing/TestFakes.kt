@@ -113,7 +113,12 @@ class FakeAuthRepository(var apiKey: String? = null) : AuthRepository {
     }
 }
 
-data class SearchCall(val titleQuery: String?, val pageId: String?, val limit: Int)
+data class SearchCall(
+    val titleQuery: String?,
+    val pageId: String?,
+    val limit: Int,
+    val updatedAfter: String? = null,
+)
 
 class FakeOpenHandsApi : OpenHandsApi {
     var userResult: ApiResult<User> = ApiResult.Success(User(id = "user_1", email = "dev@example.com"))
@@ -137,8 +142,9 @@ class FakeOpenHandsApi : OpenHandsApi {
         limit: Int,
         pageId: String?,
         titleQuery: String?,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> {
-        searchCalls += SearchCall(titleQuery, pageId, limit)
+        searchCalls += SearchCall(titleQuery, pageId, limit, updatedAfter)
         return searchResult
     }
 
@@ -170,8 +176,8 @@ class FakeOpenHandsApi : OpenHandsApi {
 }
 
 class FakeConversationRepository : ConversationRepository {
-    var searchHandler: suspend (String?, String?, Int) -> ApiResult<AppConversationPage> =
-        { _, _, _ -> ApiResult.Success(AppConversationPage()) }
+    var searchHandler: suspend (String?, String?, Int, String?) -> ApiResult<AppConversationPage> =
+        { _, _, _, _ -> ApiResult.Success(AppConversationPage()) }
     var eventsHandler: suspend (String, Int) -> ApiResult<ConversationEventPage> =
         { _, _ -> ApiResult.Success(ConversationEventPage()) }
     var sendHandler: suspend (String, String) -> ApiResult<Unit> = { _, _ -> ApiResult.Success(Unit) }
@@ -188,9 +194,10 @@ class FakeConversationRepository : ConversationRepository {
         titleQuery: String?,
         pageId: String?,
         limit: Int,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> {
-        searchCalls += SearchCall(titleQuery, pageId, limit)
-        return searchHandler(titleQuery, pageId, limit)
+        searchCalls += SearchCall(titleQuery, pageId, limit, updatedAfter)
+        return searchHandler(titleQuery, pageId, limit, updatedAfter)
     }
 
     override suspend fun loadEvents(
