@@ -111,6 +111,10 @@ private fun keepLongerMessageText(
 
 fun List<ConversationEvent>.toChatEntries(): List<ChatEntry> = map { it.toChatEntry() }
 
+/** Stable chronological order for server rows, optimistic rows, and local attachments. */
+internal fun orderTimelineEntries(entries: List<ChatEntry>): List<ChatEntry> =
+    entries.sortedBy { parseEventInstant(it.timestamp)?.toEpochMilli() ?: Long.MAX_VALUE }
+
 fun ConversationEvent.toChatEntry(): ChatEntry = when (kind) {
     "MessageEvent" -> messageEntry()
     "ActionEvent" -> actionEntry()

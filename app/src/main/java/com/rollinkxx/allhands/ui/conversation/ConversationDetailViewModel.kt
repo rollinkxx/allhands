@@ -494,8 +494,13 @@ class ConversationDetailViewModel(
         val announcement = announcementText(relativePath)
         val existingAnnouncementId = announcementEntryIdByAttachmentId[attachmentId]
         if (existingAnnouncementId != null) {
+            val timestamp = optimistic[existingAnnouncementId]?.timestamp
             attachments[attachmentId]?.let {
-                attachments[attachmentId] = it.copy(state = EntryState.SENT, failureMessage = null)
+                attachments[attachmentId] = it.copy(
+                    state = EntryState.SENT,
+                    failureMessage = null,
+                    timestamp = timestamp ?: it.timestamp,
+                )
             }
             publish()
             return
@@ -509,14 +514,18 @@ class ConversationDetailViewModel(
         }
 
         val entryId = "local-announcement-${localId++}"
+        val timestamp = Instant.ofEpochMilli(nowMillis()).toString()
         announcementEntryIdByAttachmentId[attachmentId] = entryId
         announcementPathByEntryId[entryId] = relativePath
+        attachments[attachmentId]?.let {
+            attachments[attachmentId] = it.copy(timestamp = timestamp)
+        }
         optimistic[entryId] = ChatEntry(
             id = entryId,
             kind = ChatEntryKind.USER,
             label = "You",
             body = announcement,
-            timestamp = Instant.ofEpochMilli(nowMillis()).toString(),
+            timestamp = timestamp,
             sender = ChatSender.USER,
             state = EntryState.PENDING,
         )
@@ -866,11 +875,15 @@ class ConversationDetailViewModel(
 
             localOnly += local
         }
-        return ReconcileResult(server + localOnly + attachments.values, warning)
+        return ReconcileResult(
+            orderTimelineEntries(server + localOnly + attachments.values),
+            warning,
+        )
     }
 
     private fun publish(isLoadingEarlier: Boolean = _uiState.value.isLoadingEarlier) {
-        val serverEntries = TimelineBuilder.build(events)
+        val windowTruncated = events.size > window || olderPageId != null
+        val serverEntries = TimelineBuilder.build(events, windowTruncated = windowTruncated)
         val reconciled = reconcileEntries(serverEntries)
         val all = reconciled.entries
         // Entries are chronological, so takeLast keeps the newest window; pending rows stay last.
