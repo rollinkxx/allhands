@@ -324,6 +324,7 @@ fun ConversationDetailRoute(
         onLoadThumbnail = viewModel::loadAttachmentThumbnail,
         onAtBottomChanged = viewModel::onAtBottomChanged,
         onNewMessagesSeen = viewModel::onNewMessagesSeen,
+        onViewportNotFilled = viewModel::loadMoreForViewport,
         modifier = modifier,
     )
 }
@@ -345,6 +346,7 @@ fun ConversationDetailScreen(
     onLoadThumbnail: suspend (String) -> ByteArray? = { null },
     onAtBottomChanged: (Boolean) -> Unit = {},
     onNewMessagesSeen: () -> Unit = {},
+    onViewportNotFilled: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val draftState = rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -376,6 +378,15 @@ fun ConversationDetailScreen(
         }
     }
     LaunchedEffect(atBottom) { onAtBottomChanged(atBottom) }
+    LaunchedEffect(state.rows.size, state.hasEarlier, state.isLoading, state.isLoadingInitial) {
+        if (state.isLoading || state.isLoadingInitial || !state.hasEarlier || state.rows.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val info = listState.layoutInfo
+        val fillsViewport = info.visibleItemsInfo.isNotEmpty() &&
+            (listState.canScrollForward || listState.canScrollBackward)
+        if (!fillsViewport) onViewportNotFilled()
+    }
 
     val leadingItemCount = if (state.hasEarlier || state.earlierErrorMessage != null) 1 else 0
     val bottomItemIndex = leadingItemCount + state.rows.size
