@@ -41,7 +41,7 @@ class AttachmentThumbnailTest {
     fun pdfKeepsTheFileIcon() {
         val entry = attachmentEntry("a2", "report.pdf", "application/pdf")
         showDetail(composeRule, rows = ChatRows.build(listOf(entry)), entries = listOf(entry))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.attachmentFallback("report.pdf"), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.attachmentIcon("a2"), useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

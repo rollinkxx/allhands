@@ -28,9 +28,7 @@ class ImageBubbleViewerTest {
         composeRule.waitForTag(ConversationDetailTestTags.imageBubble("img4"))
         composeRule.onNodeWithTag(ConversationDetailTestTags.imageBubble("img4")).performClick()
         composeRule.onNodeWithTag(ConversationDetailTestTags.ImagePreview).assertIsDisplayed()
-        composeRule.runOnUiThread {
-            composeRule.activity.onBackPressedDispatcher.onBackPressed()
-        }
+        androidx.test.espresso.Espresso.pressBack()
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithTag(ConversationDetailTestTags.ImagePreview)
                 .fetchSemanticsNodes().isEmpty()

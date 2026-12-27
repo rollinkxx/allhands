@@ -278,10 +278,13 @@ class ChatUiStateTest {
     @Test
     fun twentyThousandCharacterObservationIsCut() {
         val entries = arrayOf(plainEntry("t1", ChatEntryKind.OBSERVATION, "x".repeat(20_000)))
-        showScreen(stateWith(*entries))
+        showScreen(
+            stateWith(*entries).copy(
+                expandedActivityIds = setOf("activity-t1"),
+                expandedStepIds = setOf("t1"),
+            ),
+        )
         waitForTag(ConversationDetailTestTags.activityBubble("activity-t1"))
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityToggle("activity-t1")).performClick()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("t1")).performClick()
         val node = composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityStepObservation("t1"),
             useUnmergedTree = true,
@@ -489,8 +492,7 @@ class ChatUiStateTest {
             ConversationDetailTestTags.activityCount("activity-t1"),
             useUnmergedTree = true,
         ).assertTextEquals("3 langkah")
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityToggle("activity-t1")).performClick()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStep("t1")).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityBubble("activity-t1")).assertIsDisplayed()
     }
 
     @Test

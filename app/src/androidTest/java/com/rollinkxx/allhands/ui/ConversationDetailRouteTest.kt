@@ -110,11 +110,17 @@ class ConversationDetailRouteTest {
             ConversationDetailTestTags.activityToggle(ChatRows.activityId("step-e3")),
         ).performClick()
         composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepToggle("step-e3"),
+        ).performClick()
+        composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityStepAction("step-e3"),
             useUnmergedTree = true,
         ).assertIsDisplayed()
         composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityToggle(ChatRows.activityId("step-orphan-e4")),
+        ).performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepToggle("step-orphan-e4"),
         ).performClick()
         composeRule.onNodeWithTag(
             ConversationDetailTestTags.activityStepObservation("step-orphan-e4"),
