@@ -28,6 +28,9 @@ data class ConversationListUiState(
     val errorMessage: String? = null,
     val loadMoreErrorMessage: String? = null,
     val sessionExpired: Boolean = false,
+    val isActionRunning: Boolean = false,
+    val actionMessage: String? = null,
+    val actionError: String? = null,
 ) {
     val hasMore: Boolean get() = nextPageId != null
 }
@@ -133,6 +136,85 @@ class ConversationListViewModel(
 
     fun retry() = refresh(isPullToRefresh = false)
 
+    fun deleteConversation(conversationId: String) {
+        if (_uiState.value.isActionRunning) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActionRunning = true, actionError = null, actionMessage = null) }
+            when (val result = repository.deleteConversation(conversationId)) {
+                is ApiResult.Success -> _uiState.update { current ->
+                    current.copy(
+                        items = current.items.filterNot { it.id == conversationId },
+                        isActionRunning = false,
+                        actionMessage = "Conversation deleted.",
+                    )
+                }
+
+                is ApiResult.Failure -> {
+                    if (result.error == com.rollinkxx.allhands.data.api.ApiError.NotFound) {
+                        _uiState.update { current ->
+                            current.copy(
+                                items = current.items.filterNot { it.id == conversationId },
+                                isActionRunning = false,
+                                actionMessage = "Conversation no longer exists.",
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isActionRunning = false,
+                                actionError = result.error.toUserMessage(),
+                                sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun renameConversation(conversationId: String, title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty() || trimmed.length > MAX_TITLE_LENGTH || _uiState.value.isActionRunning) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isActionRunning = true, actionError = null, actionMessage = null) }
+            when (val result = repository.renameConversation(conversationId, trimmed)) {
+                is ApiResult.Success -> _uiState.update { current ->
+                    current.copy(
+                        items = current.items.map {
+                            if (it.id == conversationId) it.copy(title = trimmed) else it
+                        },
+                        isActionRunning = false,
+                        actionMessage = "Conversation renamed.",
+                    )
+                }
+
+                is ApiResult.Failure -> {
+                    if (result.error == com.rollinkxx.allhands.data.api.ApiError.NotFound) {
+                        _uiState.update { current ->
+                            current.copy(
+                                items = current.items.filterNot { it.id == conversationId },
+                                isActionRunning = false,
+                                actionMessage = "Conversation no longer exists.",
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isActionRunning = false,
+                                actionError = result.error.toUserMessage(),
+                                sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearActionMessage() {
+        _uiState.update { it.copy(actionMessage = null, actionError = null) }
+    }
+
     fun loadMore() {
         val state = _uiState.value
         if (state.isLoading || state.isRefreshing || state.isLoadingMore) return
@@ -171,6 +253,10 @@ class ConversationListViewModel(
                 }
             }
         }
+    }
+
+    companion object {
+        const val MAX_TITLE_LENGTH = 120
     }
 
     private fun recentAfterFilter(): String =
