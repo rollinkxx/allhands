@@ -409,7 +409,12 @@ class OkHttpAgentServerApi(
         private const val VERIFY_TIMEOUT_MILLIS = 20_000L
 
         /** Uploads can be up to 25 MiB, so use a longer call timeout than the JSON API client. */
+        /**
+         * Session credentials use a custom header, which OkHttp does not strip on cross-origin
+         * redirects. Reject redirects so X-Session-API-Key is never forwarded to another origin.
+         */
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
