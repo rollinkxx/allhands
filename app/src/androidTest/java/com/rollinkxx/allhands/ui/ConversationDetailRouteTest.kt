@@ -2,6 +2,7 @@ package com.rollinkxx.allhands.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,8 +23,17 @@ import com.rollinkxx.allhands.testing.assistantMessage
 import com.rollinkxx.allhands.testing.observationEvent
 import com.rollinkxx.allhands.testing.unknownEvent
 import com.rollinkxx.allhands.testing.userMessage
+import com.rollinkxx.allhands.ui.conversation.AttachmentInfo
+import com.rollinkxx.allhands.ui.conversation.ChatEntry
+import com.rollinkxx.allhands.ui.conversation.ChatEntryKind
+import com.rollinkxx.allhands.ui.conversation.ChatRows
+import com.rollinkxx.allhands.ui.conversation.ChatSender
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailRoute
+import com.rollinkxx.allhands.ui.conversation.ConversationDetailScreen
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailTestTags
+import com.rollinkxx.allhands.ui.conversation.ConversationDetailUiState
+import com.rollinkxx.allhands.ui.conversation.EntryState
+import com.rollinkxx.allhands.ui.conversation.ServerTruncation
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -124,5 +134,94 @@ class ConversationDetailRouteTest {
 
         composeRule.waitUntil(5_000) { repository.sendCalls.isNotEmpty() }
         assertEquals("conv_1" to "follow up please", repository.sendCalls.single())
+    }
+
+    @Test
+    fun composerSendsExactlyTheTypedText() {
+        val repository = eventsRepository()
+        val text = "x".repeat(5_000)
+
+        show(repository)
+        composeRule.waitForTag(ConversationDetailTestTags.Input)
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).performTextInput(text)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Send).performClick()
+
+        composeRule.waitUntil(5_000) { repository.sendCalls.isNotEmpty() }
+        assertEquals(text, repository.sendCalls.single().second)
+        assertEquals(text.length, repository.sendCalls.single().second.length)
+    }
+
+    @Test
+    fun attachmentRowShowsSentToAgent() {
+        val entry = ChatEntry(
+            id = "upload-1",
+            kind = ChatEntryKind.ATTACHMENT,
+            label = "Attachment",
+            body = null,
+            timestamp = "2026-12-26T10:00:00Z",
+            sender = ChatSender.USER,
+            state = EntryState.SENT,
+            attachment = AttachmentInfo("report.txt", 5),
+        )
+        composeRule.setContent {
+            AllHandsTheme {
+                ConversationDetailScreen(
+                    state = ConversationDetailUiState(
+                        conversationId = "conv_1",
+                        isLoading = false,
+                        entries = listOf(entry),
+                        rows = ChatRows.build(listOf(entry)),
+                        totalEntries = 1,
+                    ),
+                    onSend = {},
+                    onRetry = {},
+                    onBack = {},
+                    onAttachFile = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sent to agent").assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.status("upload-1"))
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun truncatedBubbleKeepsFullTextAndShowsWarning() {
+        val full = "a".repeat(5_000)
+        val entry = ChatEntry(
+            id = "server-1",
+            kind = ChatEntryKind.USER,
+            label = "You",
+            body = full,
+            timestamp = "2026-12-26T10:00:00Z",
+            sender = ChatSender.USER,
+            truncation = ServerTruncation(storedChars = 496, fullChars = 5_000),
+        )
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailScreen(
+                    state = ConversationDetailUiState(
+                        conversationId = "conv_1",
+                        isLoading = false,
+                        entries = listOf(entry),
+                        rows = ChatRows.build(listOf(entry)),
+                        totalEntries = 1,
+                    ),
+                    onSend = {},
+                    onRetry = {},
+                    onBack = {},
+                    onAttachFile = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entryBody("server-1"))
+            .assertTextEquals(full)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.truncation("server-1"))
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.copyFullText("server-1"))
+            .assertIsDisplayed()
     }
 }

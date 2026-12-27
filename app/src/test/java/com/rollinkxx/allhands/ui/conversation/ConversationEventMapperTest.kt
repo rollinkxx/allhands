@@ -99,6 +99,26 @@ class ConversationEventMapperTest {
     }
 
     @Test
+    fun `merge never replaces a longer message with a shorter echo for the same id`() {
+        val full = com.rollinkxx.allhands.testing.messageEvent(
+            "e1",
+            "user",
+            "a".repeat(5_000),
+            "2026-12-26T10:00:00Z",
+        )
+        val short = com.rollinkxx.allhands.testing.messageEvent(
+            "e1",
+            "user",
+            "a".repeat(496),
+            "2026-12-26T10:00:00Z",
+        )
+
+        val merged = mergeConversationEvents(listOf(full), listOf(short))
+
+        assertEquals(5_000, merged.single().toChatEntry().body?.length)
+    }
+
+    @Test
     fun `merge sorts events chronologically even when the api returns them out of order`() {
         val later = com.rollinkxx.allhands.testing.messageEvent("e2", "user", "later", "2026-12-26T10:00:10Z")
         val earlier = com.rollinkxx.allhands.testing.messageEvent("e1", "assistant", "earlier", "2026-12-26T10:00:00Z")

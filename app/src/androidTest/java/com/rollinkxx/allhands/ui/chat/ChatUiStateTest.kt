@@ -257,8 +257,13 @@ class ChatUiStateTest {
     @Test
     fun threeHundredEventsShowTheNewestWindowAndLoadEarlierRevealsOlder() {
         val repository = FakeConversationRepository().apply {
+            // Newest page first, matching the live events/search contract.
             eventsResult = ApiResult.Success(
-                ConversationEventPage(items = (1..300).map { index -> userMessage("u$index", "message $index") }),
+                ConversationEventPage(
+                    items = (1..300)
+                        .map { index -> userMessage("u$index", "message $index") }
+                        .asReversed(),
+                ),
             )
         }
         composeRule.setContent {
@@ -418,9 +423,9 @@ class ChatUiStateTest {
                 poll++
                 ApiResult.Success(
                     ConversationEventPage(
-                        items = (1..poll).map { index ->
+                        items = (1..minOf(poll, 2)).map { index ->
                             userMessage("e$index", "polled message $index")
-                        },
+                        }.asReversed(),
                     ),
                 )
             }
@@ -443,7 +448,10 @@ class ChatUiStateTest {
         composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
 
         // A poll that adds a row must not touch the composer.
-        waitForTag(ConversationDetailTestTags.entry("e2"))
+        composeRule.waitUntil(10_000) { poll >= 2 }
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("e2")))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("e2")).assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
         composeRule.onNodeWithTag(ConversationDetailTestTags.DraftCounter, useUnmergedTree = true)
             .assertTextEquals("${longText.length} / ${ConversationDetailViewModel.MAX_MESSAGE_LENGTH}")

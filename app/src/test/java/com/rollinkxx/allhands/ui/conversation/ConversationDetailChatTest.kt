@@ -293,9 +293,10 @@ class ConversationDetailChatTest {
         }
 
     @Test
-    fun `attachment is a chat row that goes uploading then uploaded`() =
+    fun `attachment goes uploading then uploaded to workspace then sent to agent`() =
         runTest(mainDispatcherRule.dispatcher) {
-            val model = viewModel(FakeConversationRepository())
+            val repository = FakeConversationRepository()
+            val model = viewModel(repository)
 
             model.uploadFile(UploadSource.fromBytes("notes.txt", "hi".toByteArray()))
             val uploading = model.uiState.value.entries.last()
@@ -304,9 +305,142 @@ class ConversationDetailChatTest {
             assertEquals("notes.txt", uploading.attachment?.fileName)
 
             runCurrent()
-            assertEquals(EntryState.UPLOADED, model.uiState.value.entries.last().state)
+            val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.SENT, attachment.state)
             assertEquals(1, filesRepository.uploadCalls.size)
+            assertEquals(1, repository.sendCalls.size)
+            assertTrue(
+                model.uiState.value.entries.any {
+                    it.kind == ChatEntryKind.USER && it.body?.contains("uploads/notes.txt") == true
+                },
+            )
         }
+
+    @Test
+    fun `successful upload sends one visible message with the relative path`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository()
+            val model = viewModel(repository)
+
+            model.uploadFile(UploadSource.fromBytes("  report.txt  ", "hello".toByteArray()))
+            runCurrent()
+
+            assertEquals(1, filesRepository.uploadCalls.size)
+            assertEquals(
+                listOf("conv_1" to "I attached a file: uploads/report.txt"),
+                repository.sendCalls,
+            )
+            val announcement = model.uiState.value.entries.single {
+                it.kind == ChatEntryKind.USER && it.body?.contains("uploads/report.txt") == true
+            }
+            assertEquals(EntryState.SENT, announcement.state)
+            val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.SENT, attachment.state)
+        }
+
+    @Test
+    fun `uploading the same path twice announces it once`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationRepository()
+        val model = viewModel(repository)
+        val source = UploadSource.fromBytes("report.txt", "hello".toByteArray())
+
+        model.uploadFile(source)
+        runCurrent()
+        model.uploadFile(source)
+        runCurrent()
+
+        assertEquals(2, filesRepository.uploadCalls.size)
+        assertEquals(1, repository.sendCalls.size)
+    }
+
+    @Test
+    fun `failed announcement keeps the upload and retries only the message`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                sendHandler = { _, _ -> ApiResult.Failure(ApiError.Server(503)) }
+            }
+            val model = viewModel(repository)
+
+            model.uploadFile(UploadSource.fromBytes("report.txt", "hello".toByteArray()))
+            runCurrent()
+
+            assertEquals(1, filesRepository.uploadCalls.size)
+            assertEquals(1, repository.sendCalls.size)
+            val failed = model.uiState.value.entries.single {
+                it.kind == ChatEntryKind.USER && it.body?.contains("uploads/report.txt") == true
+            }
+            assertEquals(EntryState.FAILED, failed.state)
+            assertNotNull(failed.failureMessage)
+            val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.UPLOADED, attachment.state)
+            assertNotNull(model.uiState.value.uploadErrorMessage)
+
+            repository.sendHandler = { _, _ -> ApiResult.Success(Unit) }
+            model.retrySend(failed.id)
+            runCurrent()
+
+            assertEquals("retry must not upload again", 1, filesRepository.uploadCalls.size)
+            assertEquals(2, repository.sendCalls.size)
+            assertEquals(
+                EntryState.SENT,
+                model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }.state,
+            )
+        }
+
+    @Test
+    fun `short server echo keeps the full sent text and marks truncation`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val full = "a".repeat(5_000)
+            val short = "a".repeat(496)
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("server-1", "user", short, "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage(full)
+            runCurrent()
+
+            val entry = model.uiState.value.entries.single { it.id == "server-1" }
+            assertEquals(full.length, entry.body?.length)
+            assertNotNull(entry.truncation)
+            assertEquals(496, entry.truncation?.storedChars)
+            assertEquals(5_000, entry.truncation?.fullChars)
+            assertNotNull(model.uiState.value.truncationWarning)
+            assertEquals(1, model.uiState.value.entries.count { it.kind == ChatEntryKind.USER })
+        }
+
+    @Test
+    fun `same length echo shows no truncation warning`() = runTest(mainDispatcherRule.dispatcher) {
+        val full = "a".repeat(5_000)
+        val repository = FakeConversationRepository().apply {
+            eventsHandler = { _, _ ->
+                ApiResult.Success(
+                    ConversationEventPage(
+                        items = listOf(
+                            messageEvent("server-1", "user", full, "2026-12-26T10:00:00Z"),
+                        ),
+                    ),
+                )
+            }
+        }
+        val model = viewModel(repository)
+
+        model.sendMessage(full)
+        runCurrent()
+
+        val entry = model.uiState.value.entries.single { it.id == "server-1" }
+        assertEquals(full.length, entry.body?.length)
+        assertNull(entry.truncation)
+        assertNull(model.uiState.value.truncationWarning)
+    }
 
     @Test
     fun `failed attachment keeps the row and retries only on demand`() =
@@ -326,7 +460,8 @@ class ConversationDetailChatTest {
             model.retryUpload(failed.id)
             runCurrent()
 
-            assertEquals(EntryState.UPLOADED, model.uiState.value.entries.last().state)
+            val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.SENT, attachment.state)
             assertEquals(2, filesRepository.uploadCalls.size)
         }
 
