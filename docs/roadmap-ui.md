@@ -213,6 +213,44 @@ false tool statuses when the loaded page cuts a pair.
 - Full-size image decoding can use more memory; the 2 MB original-size exception is bounded by the
   attachment size reported by the upload.
 
+## M1.2. Initial load depth
+
+Status: implemented on `feat/m1.2-initial-load`.
+
+### Goal
+
+A conversation whose newest page is all tool activity must still open with real messages, without
+turning the first screen into a coding log.
+
+### Changes
+
+- Initial load fetches older pages until at least three `MessageEvent` rows are loaded, five pages
+  are fetched, or the server has no next page.
+- If the loaded rows still do not fill the viewport, the screen asks for one more page per call.
+  The hard cap for the whole initial load is eight pages.
+- `isLoadingInitial` drives a visible loading indicator while the multi-page fetch runs.
+- A blank agent row never becomes a message row. `ChatRows` turns it into a notice, and
+  `MessageRow` refuses to render a blank body, so no avatar appears without a bubble.
+- `Load earlier messages` remains the explicit path for pages beyond the initial load.
+
+### Acceptance
+
+- `InitialLoadFetchesUntilMessagesTest` uses the real page fixtures and stops at five pages with at
+  least three messages.
+- `InitialLoadStopsAtPageCapTest` proves a conversation without messages stops at five pages.
+- `ViewportFillTest` proves one extra page per call and a hard stop at eight pages.
+- `NoAvatarWithoutBubbleTest` proves blank agent rows never become message rows.
+- `LoadingIndicatorTest` proves the loading state is exposed during the initial fetch.
+- `LoadingIndicatorUiTest` proves the indicator is visible.
+
+### Risks
+
+- A conversation with many tool events can cost up to eight event requests on first open.
+- Viewport fill is driven by the list's scroll state. A list that exactly fills the screen may still
+  request one extra page.
+- The three-message rule is a product choice, not a server guarantee. A conversation with fewer
+  than three messages stops when the server runs out of pages.
+
 ## M2. Real time and live controls
 
 ### Goal
@@ -411,6 +449,13 @@ CI runs the same quality job plus emulator API 26 and API 36, and reports whethe
 
 
 ## Release notes
+
+### v0.3.2 (M1.2)
+
+- Initial load fetches until three messages, five pages, or the end of the conversation.
+- Viewport fill fetches one more page per call, capped at eight pages.
+- A loading indicator is visible during the multi-page fetch.
+- Blank agent rows never render an avatar without a bubble.
 
 ### v0.3.1 (M1.1)
 
