@@ -11,7 +11,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rollinkxx.allhands.data.api.ApiResult
+import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.data.api.model.LlmMessage
+import com.rollinkxx.allhands.data.api.model.MessageContentPart
 import com.rollinkxx.allhands.testing.FakeConversationFilesRepository
 import com.rollinkxx.allhands.testing.FakeConversationRepository
 import com.rollinkxx.allhands.testing.actionEvent
@@ -51,6 +54,23 @@ class ConversationDetailRouteTest {
         )
     }
 
+    /** Newest first, matching the live events/search contract. */
+    private fun newestEvents(count: Int): List<ConversationEvent> =
+        (count downTo 1).map { index ->
+            ConversationEvent(
+                id = "n$index",
+                kind = "MessageEvent",
+                source = "user",
+                timestamp = java.time.Instant.parse("2026-12-26T10:00:00Z")
+                    .plusSeconds(index.toLong())
+                    .toString(),
+                llmMessage = LlmMessage(
+                    role = "user",
+                    content = listOf(MessageContentPart("text", "message $index")),
+                ),
+            )
+        }
+
     private fun show(repository: FakeConversationRepository) {
         composeRule.setContent {
             AllHandsTheme {
@@ -77,6 +97,19 @@ class ConversationDetailRouteTest {
         composeRule.onNodeWithText("README.md").assertIsDisplayed()
         composeRule.onNodeWithText("ConversationStateUpdateEvent").assertIsDisplayed()
         composeRule.onNodeWithText("never-rendered").assertDoesNotExist()
+    }
+
+    @Test
+    fun rendersTheNewestMessageOnFirstLoad() {
+        val repository = FakeConversationRepository().apply {
+            eventsResult = ApiResult.Success(ConversationEventPage(items = newestEvents(300)))
+        }
+
+        show(repository)
+        composeRule.waitForTag(ConversationDetailTestTags.entry("n300"))
+
+        composeRule.onNodeWithText("message 300").assertIsDisplayed()
+        composeRule.onNodeWithText("message 1").assertDoesNotExist()
     }
 
     @Test

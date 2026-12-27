@@ -52,39 +52,127 @@ class ConversationDetailChatTest {
     )
 
     @Test
-    fun `first load renders at most two hundred rows`() = runTest(mainDispatcherRule.dispatcher) {
-        val repository = FakeConversationRepository().apply {
-            eventsHandler = { _, _ -> ApiResult.Success(ConversationEventPage(events(300))) }
-        }
-        val model = viewModel(repository)
-
-        model.startPolling()
-        runCurrent()
-        model.stopPolling()
-
-        assertEquals(200, model.uiState.value.entries.size)
-        assertEquals(300, model.uiState.value.totalEntries)
-        assertTrue(model.uiState.value.hasEarlier)
-        assertEquals("e300", model.uiState.value.entries.last().id)
-    }
-
-    @Test
-    fun `load earlier grows the window by two hundred and hides the button`() =
+    fun `first load renders the newest two hundred rows of a descending page`() =
         runTest(mainDispatcherRule.dispatcher) {
             val repository = FakeConversationRepository().apply {
-                eventsHandler = { _, _ -> ApiResult.Success(ConversationEventPage(events(300))) }
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(ConversationEventPage(events(300).asReversed()))
+                }
             }
             val model = viewModel(repository)
+
             model.startPolling()
             runCurrent()
             model.stopPolling()
 
+            assertEquals(200, model.uiState.value.entries.size)
+            assertEquals(300, model.uiState.value.totalEntries)
+            assertTrue(model.uiState.value.hasEarlier)
+            assertEquals("e300", model.uiState.value.entries.last().id)
+            assertEquals("e101", model.uiState.value.entries.first().id)
+        }
+
+    @Test
+    fun `first load keeps the newest fifty rows when the window is smaller than the page`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(ConversationEventPage(events(250).asReversed()))
+                }
+            }
+            val model = ConversationDetailViewModel(
+                conversationId = "conv_1",
+                repository = repository,
+                filesRepository = filesRepository,
+                pollIntervalMillis = 2_000,
+                windowStep = 50,
+            )
+
+            model.startPolling()
+            runCurrent()
+            model.stopPolling()
+
+            val ids = model.uiState.value.entries.map { it.id }
+            assertEquals(50, ids.size)
+            assertEquals("e201", ids.first())
+            assertEquals("e250", ids.last())
+            assertFalse("the oldest page must not fill the window", ids.contains("e1"))
+            assertEquals(250, model.uiState.value.totalEntries)
+        }
+
+    @Test
+    fun `load earlier prepends older rows without duplicates`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val newestPage = events(250).asReversed().take(50)
+            val olderPage = events(250).asReversed().drop(50).take(50)
+            var page = 0
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    page++
+                    if (page == 1) {
+                        ApiResult.Success(
+                            ConversationEventPage(items = newestPage, nextPageId = "cursor-1"),
+                        )
+                    } else {
+                        ApiResult.Success(
+                            ConversationEventPage(
+                                // Overlap with the first page must be ignored.
+                                items = olderPage + listOf(newestPage.last()),
+                                nextPageId = null,
+                            ),
+                        )
+                    }
+                }
+            }
+            val model = ConversationDetailViewModel(
+                conversationId = "conv_1",
+                repository = repository,
+                filesRepository = filesRepository,
+                pollIntervalMillis = 2_000,
+                windowStep = 50,
+            )
+            model.startPolling()
+            runCurrent()
+            model.stopPolling()
+            assertEquals("e201", model.uiState.value.entries.first().id)
+
             model.loadEarlier()
             runCurrent()
 
-            assertEquals(300, model.uiState.value.entries.size)
+            val ids = model.uiState.value.entries.map { it.id }
+            assertEquals(100, ids.size)
+            assertEquals("duplicates must be dropped", ids.distinct(), ids)
+            assertEquals("e151", ids.first())
+            assertEquals("e250", ids.last())
+            assertEquals("the old first row moves down by the prepended rows", 50, ids.indexOf("e201"))
             assertFalse(model.uiState.value.hasEarlier)
-            assertEquals(200, model.uiState.value.windowSize)
+        }
+
+    @Test
+    fun `new messages request a bottom scroll only while the user is at the bottom`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            var page = 0
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    page++
+                    ApiResult.Success(ConversationEventPage(events(page + 1).asReversed()))
+                }
+            }
+            val model = viewModel(repository)
+            model.startPolling()
+            runCurrent()
+            assertEquals(0, model.uiState.value.scrollToBottomRequests)
+
+            model.onAtBottomChanged(false)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals("reading history must not be interrupted", 0, model.uiState.value.scrollToBottomRequests)
+
+            model.onAtBottomChanged(true)
+            advanceTimeBy(2_000)
+            runCurrent()
+            model.stopPolling()
+            assertEquals(1, model.uiState.value.scrollToBottomRequests)
         }
 
     @Test
