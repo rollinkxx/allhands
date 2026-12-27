@@ -1154,6 +1154,15 @@ private fun StepCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
+                step.toolName?.let { tool ->
+                    Text(
+                        text = tool,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     text = step.title,
                     style = MaterialTheme.typography.labelLarge,

@@ -23,6 +23,7 @@ data class StepInfo(
     val actionBody: String?,
     val observationBody: String?,
     val status: StepStatus,
+    val toolName: String? = null,
     val securityRisk: String? = null,
     val critic: String? = null,
     val actionTimestamp: String? = null,
