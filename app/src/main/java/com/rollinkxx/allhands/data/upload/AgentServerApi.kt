@@ -44,9 +44,14 @@ interface AgentServerApi {
 }
 
 class OkHttpAgentServerApi(
-    private val httpClient: OkHttpClient = defaultHttpClient(),
+    httpClient: OkHttpClient = defaultHttpClient(),
     private val json: Json = OpenHandsJson,
 ) : AgentServerApi {
+    // Enforce the credential boundary even when a caller injects a client with redirects enabled.
+    private val httpClient = httpClient.newBuilder()
+        .followRedirects(false)
+        .build()
+
 
     override suspend fun workspaceDirectory(
         endpoint: AgentServerEndpoint,
@@ -408,8 +413,14 @@ class OkHttpAgentServerApi(
         private const val UPLOAD_TIMEOUT_MILLIS = 120_000L
         private const val VERIFY_TIMEOUT_MILLIS = 20_000L
 
-        /** Uploads can be up to 25 MiB, so use a longer call timeout than the JSON API client. */
+        /**
+         * Uploads can be up to 25 MiB, so use a longer call timeout than the JSON API client.
+         *
+         * Session credentials use a custom header, which OkHttp does not strip on cross-origin
+         * redirects. Reject redirects so X-Session-API-Key is never forwarded to another origin.
+         */
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
