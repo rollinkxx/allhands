@@ -753,7 +753,7 @@ class ConversationDetailViewModel(
     private suspend fun loadInitialEvents(
         first: ConversationEventPage,
     ): Pair<List<ConversationEvent>, String?> {
-        var merged = ConversationEventPayloadGate.sanitize(first.items)
+        var merged = ConversationEventPayloadGate.sanitize(first.items).asReversed()
         var nextPageId = first.nextPageId
         var pages = 1
         while (merged.none { it.kind == "MessageEvent" } &&
