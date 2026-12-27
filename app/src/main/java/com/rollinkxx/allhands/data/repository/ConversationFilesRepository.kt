@@ -5,17 +5,26 @@ import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.LocalFailure
 import com.rollinkxx.allhands.data.api.OpenHandsApi
 import com.rollinkxx.allhands.data.api.OpenHandsApiClient
+import com.rollinkxx.allhands.data.api.UploadStage
 import com.rollinkxx.allhands.data.upload.AgentServerApi
 import com.rollinkxx.allhands.data.upload.AgentServerUrlPolicy
 import com.rollinkxx.allhands.data.upload.EndpointResolution
 import com.rollinkxx.allhands.data.upload.OkHttpAgentServerApi
+import com.rollinkxx.allhands.data.upload.UploadOutcome
+import com.rollinkxx.allhands.data.upload.UploadPhase
+import com.rollinkxx.allhands.data.upload.UploadProgress
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.data.upload.UploadValidation
 import com.rollinkxx.allhands.data.upload.toLocalFailure
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Uploads a local file into the workspace of a running conversation. */
 interface ConversationFilesRepository {
-    suspend fun uploadFile(conversationId: String, source: UploadSource): ApiResult<Unit>
+    suspend fun uploadFile(
+        conversationId: String,
+        source: UploadSource,
+        onProgress: (UploadProgress) -> Unit = {},
+    ): ApiResult<UploadOutcome>
 }
 
 /**
@@ -30,7 +39,11 @@ class DefaultConversationFilesRepository(
     private val agentServerApi: AgentServerApi = OkHttpAgentServerApi(),
 ) : ConversationFilesRepository {
 
-    override suspend fun uploadFile(conversationId: String, source: UploadSource): ApiResult<Unit> {
+    override suspend fun uploadFile(
+        conversationId: String,
+        source: UploadSource,
+        onProgress: (UploadProgress) -> Unit,
+    ): ApiResult<UploadOutcome> {
         UploadValidation.checkSize(source.lengthBytes)?.let { rejection ->
             return ApiResult.Failure(ApiError.Local(rejection.toLocalFailure()))
         }
@@ -42,9 +55,15 @@ class DefaultConversationFilesRepository(
         val apiKey = authRepository.storedApiKey()
             ?: return ApiResult.Failure(ApiError.Unauthorized)
 
-        val conversation = when (val result = clientFactory(apiKey).getAppConversations(listOf(conversationId))) {
-            is ApiResult.Failure -> return result
-            is ApiResult.Success -> result.value.firstOrNull { it.id == conversationId }
+        onProgress(UploadProgress(UploadPhase.RESOLVING))
+        val conversationResult = withTimeoutOrNull(RESOLVE_TIMEOUT_MILLIS) {
+            clientFactory(apiKey).getAppConversations(listOf(conversationId))
+        } ?: return ApiResult.Failure(
+            timeoutFailure(UploadStage.RESOLVING, "cloud", "", RESOLVE_TIMEOUT_MILLIS),
+        )
+        val conversation = when (conversationResult) {
+            is ApiResult.Failure -> return conversationResult
+            is ApiResult.Success -> conversationResult.value.firstOrNull { it.id == conversationId }
                 ?: return ApiResult.Failure(ApiError.NotFound)
         }
 
@@ -56,15 +75,46 @@ class DefaultConversationFilesRepository(
             else -> return ApiResult.Failure(ApiError.Local(LocalFailure.UntrustedAgentServer))
         }
 
-        val workingDirectory = when (val result = agentServerApi.workspaceDirectory(endpoint, sessionApiKey)) {
-            is ApiResult.Failure -> return result
-            is ApiResult.Success -> result.value
+        onProgress(UploadProgress(UploadPhase.WORKSPACE))
+        val workspaceResult = withTimeoutOrNull(WORKSPACE_TIMEOUT_MILLIS) {
+            agentServerApi.workspaceDirectory(endpoint, sessionApiKey)
+        } ?: return ApiResult.Failure(
+            timeoutFailure(UploadStage.WORKSPACE, endpoint.baseUrl.host, relativePath, WORKSPACE_TIMEOUT_MILLIS),
+        )
+        val workingDirectory = when (workspaceResult) {
+            is ApiResult.Failure -> return workspaceResult
+            is ApiResult.Success -> workspaceResult.value
         }
         val safeDirectory = UploadValidation.sanitizeWorkspaceDirectory(workingDirectory)
             ?: return ApiResult.Failure(ApiError.Local(LocalFailure.InvalidUploadPath))
         val absolutePath = "${safeDirectory.trimEnd('/')}/$relativePath"
 
         val safeSource = UploadSource(fileName, source.lengthBytes, source.contentType) { source.openStream() }
-        return agentServerApi.uploadFile(endpoint, sessionApiKey, absolutePath, safeSource)
+        return agentServerApi.uploadFile(
+            endpoint = endpoint,
+            sessionApiKey = sessionApiKey,
+            absolutePath = absolutePath,
+            source = safeSource,
+            onProgress = onProgress,
+        )
+    }
+
+    private fun timeoutFailure(
+        stage: UploadStage,
+        host: String,
+        path: String,
+        timeoutMillis: Long,
+    ): ApiError.UploadFailed = ApiError.UploadFailed(
+        stage = stage,
+        host = host,
+        path = path,
+        httpStatus = null,
+        responseBody = null,
+        reason = "timed out after ${timeoutMillis / 1_000} seconds",
+    )
+
+    private companion object {
+        const val RESOLVE_TIMEOUT_MILLIS = 15_000L
+        const val WORKSPACE_TIMEOUT_MILLIS = 15_000L
     }
 }

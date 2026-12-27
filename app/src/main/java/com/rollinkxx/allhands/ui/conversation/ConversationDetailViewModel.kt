@@ -1,14 +1,19 @@
 package com.rollinkxx.allhands.ui.conversation
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.OpenHandsApi
+import com.rollinkxx.allhands.data.api.OpenHandsJson
 import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
+import com.rollinkxx.allhands.data.upload.UploadOutcome
+import com.rollinkxx.allhands.data.upload.UploadPhase
+import com.rollinkxx.allhands.data.upload.UploadProgress
 import com.rollinkxx.allhands.data.upload.UploadRejection
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.data.upload.UploadValidation
@@ -16,8 +21,12 @@ import com.rollinkxx.allhands.data.upload.toLocalFailure
 import com.rollinkxx.allhands.ui.requiresReauthentication
 import com.rollinkxx.allhands.ui.toUserMessage
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +48,10 @@ data class ConversationDetailUiState(
     val isSending: Boolean = false,
     val sendErrorMessage: String? = null,
     val isUploading: Boolean = false,
+    val uploadPhase: UploadPhase? = null,
+    val uploadBytesSent: Long = 0L,
+    val uploadTotalBytes: Long = 0L,
+    val uploadEntryId: String? = null,
     val uploadMessage: String? = null,
     val uploadErrorMessage: String? = null,
     val sessionExpired: Boolean = false,
@@ -56,7 +69,14 @@ data class ConversationDetailUiState(
     val lastSentText: String? = null,
     val lastSendSucceeded: Boolean = false,
     val truncationWarning: String? = null,
-)
+) {
+    val uploadFraction: Float?
+        get() = if (uploadTotalBytes > 0L) {
+            (uploadBytesSent.toFloat() / uploadTotalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+}
 
 class ConversationDetailViewModel(
     conversationId: String,
@@ -67,6 +87,7 @@ class ConversationDetailViewModel(
     private val windowStep: Int = DEFAULT_WINDOW_SIZE,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    private val savedStateHandle: SavedStateHandle? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -81,7 +102,9 @@ class ConversationDetailViewModel(
     private val attachments = LinkedHashMap<String, ChatEntry>()
     private val attachmentSources = HashMap<String, UploadSource>()
     private val attachmentIdByPath = HashMap<String, String>()
+    private val attachmentPathByEntryId = HashMap<String, String>()
     private val announcementPathByEntryId = HashMap<String, String>()
+    private val announcementEntryIdByAttachmentId = HashMap<String, String>()
     private val announcedUploadPaths = HashSet<String>()
     private val longestServerText = HashMap<String, KnownServerText>()
     private var olderPageId: String? = null
@@ -89,8 +112,14 @@ class ConversationDetailViewModel(
     private var metadataPolls = 0
     private var localId = 0
     private var pollJob: Job? = null
+    private var uploadJob: Job? = null
+    private var cancelledUploadEntryId: String? = null
     private var atBottom = true
     private var lastEventAtMillis: Long? = null
+
+    init {
+        restorePendingAttachments()
+    }
 
     /** Polls while the screen is visible. Safe to call repeatedly; duplicate calls are ignored. */
     fun startPolling() {
@@ -242,10 +271,12 @@ class ConversationDetailViewModel(
                             )
                         }
                     } else {
+                        val message = "Uploaded to workspace, but the message to the " +
+                            "agent failed: ${result.error.toUserMessage()}"
+                        markAttachmentAnnouncementFailed(entryId, message)
                         _uiState.update {
                             it.copy(
-                                uploadErrorMessage = "Uploaded to workspace, but the message to the " +
-                                    "agent failed: ${result.error.toUserMessage()}",
+                                uploadErrorMessage = message,
                                 sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
                             )
                         }
@@ -262,18 +293,44 @@ class ConversationDetailViewModel(
         attachments[attachmentId]?.let {
             attachments[attachmentId] = it.copy(state = EntryState.SENT, failureMessage = null)
         }
+        persistPendingAttachments()
+    }
+
+    private fun markAttachmentAnnouncementFailed(entryId: String, message: String) {
+        val path = announcementPathByEntryId[entryId] ?: return
+        val attachmentId = attachmentIdByPath[path] ?: return
+        attachments[attachmentId]?.let {
+            attachments[attachmentId] = it.copy(failureMessage = message)
+        }
+        persistPendingAttachments()
     }
 
     /** Uploads add their own chat row so the result is visible in the transcript. */
     fun uploadFile(source: UploadSource) {
         if (_uiState.value.isUploading) return
         val entryId = "local-upload-${localId++}"
+        val relativePath = UploadValidation.destinationPath(source.fileName)
         attachmentSources[entryId] = source
-        UploadValidation.destinationPath(source.fileName)?.let { attachmentIdByPath[it] = entryId }
-        attachments[entryId] = attachmentEntry(entryId, source, EntryState.UPLOADING, null)
+        relativePath?.let {
+            attachmentIdByPath[it] = entryId
+            attachmentPathByEntryId[entryId] = it
+        }
+        attachments[entryId] = attachmentEntry(
+            entryId = entryId,
+            source = source,
+            relativePath = relativePath,
+            state = EntryState.UPLOADING,
+            failure = null,
+        )
+        persistPendingAttachments()
+        cancelledUploadEntryId = null
         _uiState.update {
             it.copy(
                 isUploading = true,
+                uploadPhase = UploadPhase.RESOLVING,
+                uploadBytesSent = 0L,
+                uploadTotalBytes = source.lengthBytes,
+                uploadEntryId = entryId,
                 uploadMessage = null,
                 uploadErrorMessage = null,
                 scrollToBottomRequests = it.scrollToBottomRequests + if (atBottom) 1 else 0,
@@ -283,66 +340,164 @@ class ConversationDetailViewModel(
         dispatchUpload(entryId)
     }
 
+    /** Cancels the active upload. The row stays visible with an explicit cancelled state. */
+    fun cancelUpload() {
+        val entryId = _uiState.value.uploadEntryId ?: return
+        if (!_uiState.value.isUploading) return
+        cancelledUploadEntryId = entryId
+        uploadJob?.cancel()
+        uploadJob = null
+        attachments[entryId]?.let {
+            attachments[entryId] = it.copy(state = EntryState.CANCELLED, failureMessage = null)
+        }
+        persistPendingAttachments()
+        _uiState.update {
+            it.copy(
+                isUploading = false,
+                uploadPhase = null,
+                uploadBytesSent = 0L,
+                uploadTotalBytes = 0L,
+                uploadEntryId = null,
+                uploadMessage = null,
+                uploadErrorMessage = "Upload cancelled.",
+            )
+        }
+        publish()
+    }
+
     fun retryUpload(entryId: String) {
         val source = attachmentSources[entryId]
         val entry = attachments[entryId]
         if (source == null || entry == null || entry.state == EntryState.UPLOADING) return
+        cancelledUploadEntryId = null
         attachments[entryId] = entry.copy(state = EntryState.UPLOADING, failureMessage = null)
-        _uiState.update { it.copy(isUploading = true, uploadErrorMessage = null) }
+        persistPendingAttachments()
+        _uiState.update {
+            it.copy(
+                isUploading = true,
+                uploadPhase = UploadPhase.RESOLVING,
+                uploadBytesSent = 0L,
+                uploadTotalBytes = source.lengthBytes,
+                uploadEntryId = entryId,
+                uploadMessage = null,
+                uploadErrorMessage = null,
+            )
+        }
         publish()
         dispatchUpload(entryId)
     }
 
+    /** Retry sends the announcement again when the bytes already landed, otherwise re-uploads. */
+    fun retryAttachment(entryId: String) {
+        val announcementId = announcementEntryIdByAttachmentId[entryId]
+        if (announcementId != null && optimistic[announcementId] != null) {
+            retrySend(announcementId)
+        } else {
+            retryUpload(entryId)
+        }
+    }
+
     private fun dispatchUpload(entryId: String) {
         val source = attachmentSources[entryId] ?: return
-        viewModelScope.launch {
-            when (val result = filesRepository.uploadFile(conversationId, source)) {
-                is ApiResult.Success -> {
-                    attachments[entryId]?.let {
-                        attachments[entryId] = it.copy(state = EntryState.UPLOADED, failureMessage = null)
+        cancelledUploadEntryId = null
+        uploadJob = viewModelScope.launch {
+            try {
+                val result = filesRepository.uploadFile(conversationId, source) { progress ->
+                    if (_uiState.value.uploadEntryId == entryId) {
+                        _uiState.update {
+                            it.copy(
+                                uploadPhase = progress.phase,
+                                uploadBytesSent = progress.bytesSent,
+                                uploadTotalBytes = progress.totalBytes,
+                            )
+                        }
                     }
-                    _uiState.update {
-                        it.copy(
-                            isUploading = false,
-                            uploadMessage = "Uploaded to workspace.",
-                            uploadErrorMessage = null,
-                        )
-                    }
-                    publish()
-                    UploadValidation.destinationPath(source.fileName)?.let { announceUploadedFile(it) }
                 }
+                when (result) {
+                    is ApiResult.Success -> {
+                        val verified = result.value.verified
+                        attachments[entryId]?.let {
+                            attachments[entryId] = it.copy(
+                                state = if (verified) EntryState.UPLOADED else EntryState.UPLOADED_UNVERIFIED,
+                                failureMessage = null,
+                            )
+                        }
+                        persistPendingAttachments()
+                        _uiState.update {
+                            it.copy(
+                                isUploading = false,
+                                uploadPhase = null,
+                                uploadBytesSent = 0L,
+                                uploadTotalBytes = 0L,
+                                uploadEntryId = null,
+                                uploadMessage = if (verified) {
+                                    "Uploaded to workspace."
+                                } else {
+                                    "Uploaded to workspace, not verified."
+                                },
+                                uploadErrorMessage = null,
+                            )
+                        }
+                        publish()
+                        attachmentPathByEntryId[entryId]?.let { announceUploadedFile(it, entryId) }
+                    }
 
-                is ApiResult.Failure -> {
-                    attachments[entryId]?.let {
-                        attachments[entryId] = it.copy(
-                            state = EntryState.FAILED,
-                            failureMessage = result.error.toUserMessage(),
-                        )
-                    }
-                    _uiState.update {
-                        it.copy(
-                            isUploading = false,
-                            uploadMessage = null,
-                            uploadErrorMessage = result.error.toUserMessage(),
-                            sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
-                        )
+                    is ApiResult.Failure -> {
+                        attachments[entryId]?.let {
+                            attachments[entryId] = it.copy(
+                                state = EntryState.FAILED,
+                                failureMessage = result.error.toUserMessage(),
+                            )
+                        }
+                        persistPendingAttachments()
+                        _uiState.update {
+                            it.copy(
+                                isUploading = false,
+                                uploadPhase = null,
+                                uploadBytesSent = 0L,
+                                uploadTotalBytes = 0L,
+                                uploadEntryId = null,
+                                uploadMessage = null,
+                                uploadErrorMessage = result.error.toUserMessage(),
+                                sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                            )
+                        }
                     }
                 }
+                publish()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } finally {
+                uploadJob = null
             }
-            publish()
         }
     }
 
     /**
-     * A successful upload alone does not tell the agent about the file. Send one visible user
-     * message per relative path; retries of that message never re-upload the file.
+     * A successful upload alone does not tell the agent about the file. Send one user message per
+     * relative path, but hide that transport message from the transcript; the attachment row is the
+     * user-facing record.
      */
-    private fun announceUploadedFile(relativePath: String) {
-        val announcement = "I attached a file: $relativePath"
-        if (!announcedUploadPaths.add(relativePath)) return
-        if (hasUserMessage(announcement)) return
+    private fun announceUploadedFile(relativePath: String, attachmentId: String) {
+        val announcement = announcementText(relativePath)
+        val existingAnnouncementId = announcementEntryIdByAttachmentId[attachmentId]
+        if (existingAnnouncementId != null) {
+            attachments[attachmentId]?.let {
+                attachments[attachmentId] = it.copy(state = EntryState.SENT, failureMessage = null)
+            }
+            publish()
+            return
+        }
+        if (!announcedUploadPaths.add(relativePath) || hasUserMessage(announcement)) {
+            attachments[attachmentId]?.let {
+                attachments[attachmentId] = it.copy(state = EntryState.SENT, failureMessage = null)
+            }
+            publish()
+            return
+        }
 
         val entryId = "local-announcement-${localId++}"
+        announcementEntryIdByAttachmentId[attachmentId] = entryId
         announcementPathByEntryId[entryId] = relativePath
         optimistic[entryId] = ChatEntry(
             id = entryId,
@@ -360,6 +515,14 @@ class ConversationDetailViewModel(
         dispatchSend(entryId, updateComposer = false)
     }
 
+    private fun announcementText(relativePath: String): String = "I attached a file: $relativePath"
+
+    private fun knownAnnouncementTexts(): Set<String> =
+        attachmentPathByEntryId.values.map(::announcementText).toSet()
+
+    private fun isAnnouncementEntry(entry: ChatEntry, texts: Set<String> = knownAnnouncementTexts()): Boolean =
+        entry.kind == ChatEntryKind.USER && entry.body?.trim() in texts
+
     private fun hasUserMessage(text: String): Boolean =
         events.any { event ->
             event.toChatEntry().let { it.kind == ChatEntryKind.USER && it.body?.trim() == text }
@@ -370,6 +533,10 @@ class ConversationDetailViewModel(
         _uiState.update {
             it.copy(
                 isUploading = false,
+                uploadPhase = null,
+                uploadBytesSent = 0L,
+                uploadTotalBytes = 0L,
+                uploadEntryId = null,
                 uploadMessage = null,
                 uploadErrorMessage = ApiError.Local(rejection.toLocalFailure()).toUserMessage(),
             )
@@ -422,6 +589,7 @@ class ConversationDetailViewModel(
     private fun attachmentEntry(
         entryId: String,
         source: UploadSource,
+        relativePath: String?,
         state: EntryState,
         failure: String?,
     ): ChatEntry = ChatEntry(
@@ -432,9 +600,62 @@ class ConversationDetailViewModel(
         timestamp = Instant.ofEpochMilli(nowMillis()).toString(),
         sender = ChatSender.USER,
         state = state,
-        attachment = AttachmentInfo(source.fileName, source.lengthBytes),
+        attachment = AttachmentInfo(source.fileName, source.lengthBytes, relativePath),
         failureMessage = failure,
     )
+
+    private fun restorePendingAttachments() {
+        val raw = savedStateHandle?.get<String>(PENDING_ATTACHMENTS_KEY) ?: return
+        val pending = runCatching {
+            OpenHandsJson.decodeFromString<List<PendingAttachment>>(raw)
+        }.getOrNull().orEmpty()
+        for (item in pending) {
+            val entryId = "restored-upload-${localId++}"
+            attachments[entryId] = ChatEntry(
+                id = entryId,
+                kind = ChatEntryKind.ATTACHMENT,
+                label = "Attachment",
+                body = null,
+                timestamp = Instant.ofEpochMilli(nowMillis()).toString(),
+                sender = ChatSender.USER,
+                state = EntryState.CANCELLED,
+                attachment = AttachmentInfo(
+                    fileName = item.fileName,
+                    sizeBytes = item.sizeBytes,
+                    relativePath = item.relativePath,
+                    sourceAvailable = false,
+                ),
+                failureMessage = "Pick the file again after the app restarts",
+            )
+            item.relativePath?.let {
+                attachmentPathByEntryId[entryId] = it
+                attachmentIdByPath[it] = entryId
+            }
+        }
+        if (pending.isNotEmpty()) {
+            _uiState.update { it.copy(isLoading = false) }
+            publish()
+        }
+    }
+
+    private fun persistPendingAttachments() {
+        val handle = savedStateHandle ?: return
+        val pending = attachments.values
+            .filter { it.state != EntryState.SENT }
+            .mapNotNull { entry ->
+                val info = entry.attachment ?: return@mapNotNull null
+                PendingAttachment(
+                    fileName = info.fileName,
+                    sizeBytes = info.sizeBytes,
+                    relativePath = info.relativePath,
+                )
+            }
+        if (pending.isEmpty()) {
+            handle.remove<String>(PENDING_ATTACHMENTS_KEY)
+        } else {
+            handle[PENDING_ATTACHMENTS_KEY] = OpenHandsJson.encodeToString(pending)
+        }
+    }
 
     private suspend fun refreshEvents(showLoading: Boolean) {
         if (showLoading) _uiState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -479,10 +700,14 @@ class ConversationDetailViewModel(
         }
     }
 
-    private fun newMessageEntriesSince(knownIds: Set<String>): Int =
-        events.count { event ->
-            event.id !in knownIds && event.toChatEntry().kind in MESSAGE_KINDS
+    private fun newMessageEntriesSince(knownIds: Set<String>): Int {
+        val announcements = knownAnnouncementTexts()
+        return events.count { event ->
+            event.id !in knownIds && event.toChatEntry().let {
+                it.kind in MESSAGE_KINDS && !isAnnouncementEntry(it, announcements)
+            }
         }
+    }
 
     private fun newestEntryId(): String? =
         reconcileEntries(events.toChatEntries()).entries.lastOrNull()?.id
@@ -543,7 +768,8 @@ class ConversationDetailViewModel(
      * is remembered per server event id across polls.
      */
     private fun reconcileEntries(serverEntries: List<ChatEntry>): ReconcileResult {
-        val server = serverEntries.map { entry ->
+        val announcements = knownAnnouncementTexts()
+        val server = serverEntries.filterNot { isAnnouncementEntry(it, announcements) }.map { entry ->
             val known = longestServerText[entry.id] ?: return@map entry
             if ((entry.body?.length ?: 0) >= known.body.length) {
                 longestServerText.remove(entry.id)
@@ -559,6 +785,10 @@ class ConversationDetailViewModel(
         val iterator = optimistic.entries.iterator()
         while (iterator.hasNext()) {
             val local = iterator.next().value
+            if (isAnnouncementEntry(local, announcements)) {
+                if (local.state == EntryState.SENT) iterator.remove()
+                continue
+            }
             if (local.state != EntryState.SENT) {
                 localOnly += local
                 continue
@@ -636,7 +866,15 @@ class ConversationDetailViewModel(
         }
     }
 
+    @Serializable
+    private data class PendingAttachment(
+        val fileName: String,
+        val sizeBytes: Long,
+        val relativePath: String? = null,
+    )
+
     companion object {
+        private const val PENDING_ATTACHMENTS_KEY = "pending_attachments"
         const val DEFAULT_POLL_INTERVAL_MILLIS = 2_000L
 
         /** Client-side guard, not a server limit. Over this the send is refused, never cut. */

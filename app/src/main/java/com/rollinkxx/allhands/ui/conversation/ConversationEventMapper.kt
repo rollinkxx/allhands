@@ -12,11 +12,21 @@ enum class ChatEntryKind { USER, ASSISTANT, ACTION, OBSERVATION, ATTACHMENT, UNK
 /** Who produced an entry. Only messages group; tools and meta rows never do. */
 enum class ChatSender { USER, AGENT, SYSTEM }
 
-enum class EntryState { PENDING, SENT, UPLOADING, UPLOADED, FAILED }
+enum class EntryState {
+    PENDING,
+    SENT,
+    UPLOADING,
+    UPLOADED,
+    UPLOADED_UNVERIFIED,
+    CANCELLED,
+    FAILED,
+}
 
 data class AttachmentInfo(
     val fileName: String,
     val sizeBytes: Long,
+    val relativePath: String? = null,
+    val sourceAvailable: Boolean = true,
 )
 
 /** A server echo that is shorter than the text the user sent. [body] keeps the full text. */
