@@ -936,12 +936,17 @@ private fun MessageRow(
                 )
             }
         }
+        }
     }
 
     val animated = @Composable {
         if (animate && animationsEnabled) {
             AnimatedVisibility(
-                visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false) },
+                visibleState = remember {
+                    androidx.compose.animation.core.MutableTransitionState(false).apply {
+                        targetState = true
+                    }
+                },
                 enter = fadeIn(tween(MotionSpecs.messageEnter.duration(true))) +
                     slideInVertically(
                         animationSpec = MotionSpecs.tweenOf<IntOffset>(MotionSpecs.messageEnter, true),
