@@ -50,6 +50,10 @@ data class ConversationDetailUiState(
     val expandedToolIds: Set<String> = emptySet(),
     val animateEntryId: String? = null,
     val lastEventAtMillis: Long? = null,
+    val sendSequence: Int = 0,
+    val lastSentText: String? = null,
+    val lastSendSucceeded: Boolean = false,
+    val truncationWarning: String? = null,
 )
 
 class ConversationDetailViewModel(
@@ -147,6 +151,17 @@ class ConversationDetailViewModel(
     fun sendMessage(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        if (_uiState.value.isSending) return
+        if (trimmed.length > MAX_MESSAGE_LENGTH) {
+            // Refuse instead of cutting: the composer keeps the text and shows the limit.
+            _uiState.update {
+                it.copy(
+                    sendErrorMessage = "Message is ${trimmed.length} characters. " +
+                        "The limit is $MAX_MESSAGE_LENGTH.",
+                )
+            }
+            return
+        }
         val entryId = "local-msg-${localId++}"
         optimistic[entryId] = ChatEntry(
             id = entryId,
@@ -157,6 +172,14 @@ class ConversationDetailViewModel(
             sender = ChatSender.USER,
             state = EntryState.PENDING,
         )
+        _uiState.update {
+            it.copy(
+                sendSequence = it.sendSequence + 1,
+                lastSentText = trimmed,
+                lastSendSucceeded = false,
+                truncationWarning = null,
+            )
+        }
         publish()
         dispatchSend(entryId)
     }
@@ -165,6 +188,7 @@ class ConversationDetailViewModel(
         val entry = optimistic[entryId] ?: return
         if (entry.state != EntryState.FAILED) return
         optimistic[entryId] = entry.copy(state = EntryState.PENDING, failureMessage = null)
+        _uiState.update { it.copy(lastSendSucceeded = false) }
         publish()
         dispatchSend(entryId)
     }
@@ -177,7 +201,9 @@ class ConversationDetailViewModel(
             when (val result = repository.sendMessage(conversationId, text)) {
                 is ApiResult.Success -> {
                     optimistic[entryId]?.let { optimistic[entryId] = it.copy(state = EntryState.SENT) }
-                    _uiState.update { it.copy(isSending = false, sendErrorMessage = null) }
+                    _uiState.update {
+                        it.copy(isSending = false, sendErrorMessage = null, lastSendSucceeded = true)
+                    }
                     publish()
                     refreshEvents(showLoading = false)
                 }
@@ -191,6 +217,7 @@ class ConversationDetailViewModel(
                         it.copy(
                             isSending = false,
                             sendErrorMessage = result.error.toUserMessage(),
+                            lastSendSucceeded = false,
                             sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
                         )
                     }
@@ -373,7 +400,7 @@ class ConversationDetailViewModel(
             event.id !in knownIds && event.toChatEntry().kind in MESSAGE_KINDS
         }
 
-    private fun newestEntryId(): String? = visibleEntries().lastOrNull()?.id
+    private fun newestEntryId(): String? = visibleEntries(events.toChatEntries()).lastOrNull()?.id
 
     private fun newestEventMillis(): Long? = events.mapNotNull { parseEventInstant(it.timestamp) }
         .maxOrNull()
@@ -414,8 +441,7 @@ class ConversationDetailViewModel(
     private fun totalEntryCount(): Int =
         events.size + optimistic.size + attachments.size
 
-    private fun visibleEntries(): List<ChatEntry> {
-        val serverEntries = events.toChatEntries()
+    private fun visibleEntries(serverEntries: List<ChatEntry>): List<ChatEntry> {
         val echoed = serverEntries
             .filter { it.kind == ChatEntryKind.USER }
             .mapNotNull { it.body?.trim() }
@@ -429,7 +455,8 @@ class ConversationDetailViewModel(
     }
 
     private fun publish(isLoadingEarlier: Boolean = _uiState.value.isLoadingEarlier) {
-        val all = visibleEntries()
+        val serverEntries = events.toChatEntries()
+        val all = visibleEntries(serverEntries)
         val visible = all.takeLast(window)
         val expandedGroups = _uiState.value.expandedGroupIds
         val expandedTools = _uiState.value.expandedToolIds
@@ -449,12 +476,37 @@ class ConversationDetailViewModel(
                 activity = activity,
                 isLoadingEarlier = isLoadingEarlier,
                 lastEventAtMillis = lastEventAtMillis,
+                truncationWarning = detectTruncation(serverEntries) ?: it.truncationWarning,
             )
         }
     }
 
+    /**
+     * Safety net for the reported 496 character loss: when the server echo is a strict prefix of
+     * what was sent, the difference is surfaced instead of being accepted silently. This is a
+     * heuristic, not proof of where a cut happened.
+     */
+    private fun detectTruncation(serverEntries: List<ChatEntry>): String? {
+        val sent = optimistic.values.filter { it.state == EntryState.SENT }
+        for (local in sent) {
+            val text = local.body?.trim() ?: continue
+            val echo = serverEntries.firstOrNull { entry ->
+                val body = entry.body?.trim()
+                entry.kind == ChatEntryKind.USER && body != null && body.length < text.length && text.startsWith(body)
+            }
+            if (echo != null) {
+                val stored = echo.body?.trim()?.length ?: 0
+                return "The server stored $stored of ${text.length} characters."
+            }
+        }
+        return null
+    }
+
     companion object {
         const val DEFAULT_POLL_INTERVAL_MILLIS = 2_000L
+
+        /** Client-side guard, not a server limit. Over this the send is refused, never cut. */
+        const val MAX_MESSAGE_LENGTH = 20_000
         const val DEFAULT_WINDOW_SIZE = 200
         const val METADATA_POLL_EVERY = 10
         private val MESSAGE_KINDS = setOf(

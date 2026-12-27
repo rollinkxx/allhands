@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -361,4 +362,135 @@ class ConversationDetailChatTest {
         assertTrue(model.uiState.value.expandedGroupIds.contains(groupId))
         assertTrue(model.uiState.value.rows.filterIsInstance<ChatRow.ToolGroup>().single().expanded)
     }
+
+    @Test
+    fun `a second send while one is in flight is ignored`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                sendHandler = { _, _ ->
+                    kotlinx.coroutines.delay(1_000)
+                    ApiResult.Success(Unit)
+                }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage("first")
+            runCurrent()
+            model.sendMessage("second")
+            runCurrent()
+
+            assertEquals("only one request may be in flight", 1, repository.sendCalls.size)
+            assertEquals("first", repository.sendCalls.single().second)
+
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(EntryState.SENT, model.uiState.value.entries.last().state)
+        }
+
+    @Test
+    fun `message over the limit is refused and never sent`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository()
+            val model = viewModel(repository)
+            val tooLong = "x".repeat(ConversationDetailViewModel.MAX_MESSAGE_LENGTH + 1)
+
+            model.sendMessage(tooLong)
+            runCurrent()
+
+            assertTrue(repository.sendCalls.isEmpty())
+            assertTrue(model.uiState.value.entries.isEmpty())
+            val message = model.uiState.value.sendErrorMessage
+            assertTrue("unexpected: $message", message != null && message.contains("limit"))
+        }
+
+    @Test
+    fun `message exactly at the limit is sent`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationRepository()
+        val model = viewModel(repository)
+        val atLimit = "y".repeat(ConversationDetailViewModel.MAX_MESSAGE_LENGTH)
+
+        model.sendMessage(atLimit)
+        runCurrent()
+
+        assertEquals(atLimit.length, repository.sendCalls.single().second.length)
+    }
+
+    @Test
+    fun `successful send reports confirmation so the composer can clear`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val model = viewModel(FakeConversationRepository())
+
+            model.sendMessage("confirmed text")
+            runCurrent()
+
+            assertTrue(model.uiState.value.lastSendSucceeded)
+            assertEquals("confirmed text", model.uiState.value.lastSentText)
+            assertEquals(1, model.uiState.value.sendSequence)
+        }
+
+    @Test
+    fun `failed send does not report confirmation`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationRepository().apply {
+            sendHandler = { _, _ -> ApiResult.Failure(ApiError.Server(503)) }
+        }
+        val model = viewModel(repository)
+
+        model.sendMessage("keep this text")
+        runCurrent()
+
+        assertFalse(model.uiState.value.lastSendSucceeded)
+        assertEquals("keep this text", model.uiState.value.lastSentText)
+        assertEquals("keep this text", model.uiState.value.entries.last().body)
+    }
+
+    @Test
+    fun `server echo shorter than the sent text raises a truncation warning`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val sent = "abcdefghij" + "k".repeat(40)
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("server-1", "user", "abcdefghij", "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage(sent)
+            runCurrent()
+            model.retry()
+            runCurrent()
+
+            val warning = model.uiState.value.truncationWarning
+            assertTrue("unexpected: $warning", warning != null && warning.contains("10 of 50"))
+        }
+
+    @Test
+    fun `a full echo does not raise a truncation warning`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val sent = "abcdefghij" + "k".repeat(40)
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("server-1", "user", sent, "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage(sent)
+            runCurrent()
+            model.retry()
+            runCurrent()
+
+            assertNull(model.uiState.value.truncationWarning)
+        }
 }

@@ -200,12 +200,39 @@ Row height minimum 72dp, whole row tappable, 48dp minimum touch target for every
 
 ### 4.3 Input bar
 
-48dp minimum controls. Attach (48dp icon button), text field (max 6 lines, grows), send (48dp,
-circular). Send is disabled when the draft is blank. While a send is in flight the send control
-switches to a progress glyph but stays 48dp so nothing shifts. Optimistic send: the message
-appears immediately as pending.
+48dp minimum controls. Attach (48dp icon button), text field (max 6 lines, grows), send (48dp
+minimum, grows with the font scale). Send is disabled when the draft is blank, when a send is in
+flight, or when the draft is over the limit. Optimistic send: the message appears immediately as
+pending.
 
-### 4.4 Text limits
+Draft safety rules, added after the v0.1.0 text loss report:
+
+- The composer never clears the draft on tap. It clears only after the repository call succeeds
+  and the state reports `lastSendSucceeded` for that exact text. A failed send keeps the text,
+  shows the error, and offers an explicit retry on the failed row.
+- A second send while one is in flight is ignored by the ViewModel, so a double tap cannot post
+  twice.
+- A character counter (`N / 20000`) is always visible once the draft is not empty. Over the
+  limit the counter turns to the error color, a visible error line appears, and send is disabled.
+  The text is never cut.
+- If the server echo is a strict prefix of what was sent, a visible warning reports
+  `The server stored N of M characters.` This is a heuristic safety net, not proof of where a
+  cut happened.
+
+### 4.4 Text limits and the no-silent-truncation rule
+
+No user text is ever shortened without telling the user. Limits are enforced by refusing the
+action with a visible message, never by cutting the payload.
+
+- Follow-up message: 20000 characters. Over the limit the send is refused with a visible error
+  and the draft is kept.
+- New conversation instruction: 4000 characters. Over the limit submit is refused with a visible
+  error, the counter turns red, and the instruction is kept.
+- Server error detail shown in the new conversation screen: display-only, shortened at 300
+  characters with a visible ellipsis. This is the only shortening in the app and it never touches
+  user input or a request body.
+
+### 4.5 Text limits
 
 - Tool body hard cap: 2000 characters. Longer bodies are cut at the boundary with `…` and a
   `open` toggle; opening shows the same 2000-character cap, so a 20k-character observation
@@ -335,6 +362,14 @@ position is preserved.
 | AC-31 | Relative time buckets are correct and stable | `RelativeTimeTest` |
 | AC-32 | Animations never run when animations are disabled or after 3 cycles | `MotionSpecTest` |
 | AC-33 | Existing route test tags keep working | `ConversationDetailRouteTest`, `ConversationListRouteTest` |
+| AC-34 | A 5000 character message reaches the wire intact | `OpenHandsApiClientTest`, `ConversationRepositoryTest` |
+| AC-35 | A 1000 character instruction is sent intact | `NewConversationViewModelTest` |
+| AC-36 | An instruction over 4000 characters is refused, kept, and reported | `NewConversationViewModelTest` |
+| AC-37 | A message over 20000 characters is refused and never sent | `ConversationDetailChatTest` |
+| AC-38 | A second send while one is in flight is ignored | `ConversationDetailChatTest` |
+| AC-39 | The draft survives a failed send and is cleared only after confirmation | `ChatUiStateTest`, `ConversationDetailChatTest` |
+| AC-40 | A long draft survives polling recomposition | `ChatUiStateTest` |
+| AC-41 | A shorter server echo raises a visible truncation warning | `ConversationDetailChatTest` |
 
 ---
 
@@ -350,7 +385,10 @@ position is preserved.
    claimed.
 3. Assistant messages use a card, so the phrase "tanpa bubble" in the earlier draft is replaced
    by the card shape requested in review.
-4. A live test that creates a real conversation and then deletes it is not implemented. The
+4. The 300 character cap on the new conversation server error detail is kept, but it now ends
+   with a visible ellipsis. It shortens server text for display only; it never touches the
+   instruction or a request body.
+5. A live test that creates a real conversation and then deletes it is not implemented. The
    documented v1 API has no delete endpoint (`docs/openhands-api-notes.md` lists search, get,
    start, start-tasks, events, send-message, and agent-server file routes only), so the cleanup
    step does not exist. Creating a sandbox per CI run without a cleanup path would spend the

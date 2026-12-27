@@ -228,4 +228,76 @@ class NewConversationViewModelTest {
 
         assertEquals(1, repository.startCalls.size)
     }
+
+    @Test
+    fun `a thousand character instruction is sent without truncation`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationCreationRepository().apply {
+                startHandler = { ApiResult.Success(task("READY", appConversationId = "conv_9")) }
+            }
+            val viewModel = viewModel(repository)
+            val instruction = "a".repeat(1_000)
+
+            viewModel.onInstructionChange(instruction)
+            viewModel.submit()
+            advanceUntilIdle()
+
+            val sent = repository.startCalls.single().instruction
+            assertEquals(1_000, sent.length)
+            assertEquals(instruction, sent)
+        }
+
+    @Test
+    fun `instruction over the limit is refused with a visible error and kept`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationCreationRepository()
+            val viewModel = viewModel(repository)
+            val instruction = "b".repeat(NewConversationViewModel.MAX_INSTRUCTION_LENGTH + 1)
+
+            viewModel.onInstructionChange(instruction)
+
+            assertTrue(viewModel.uiState.value.isInstructionTooLong)
+            assertFalse(viewModel.uiState.value.canSubmit)
+
+            viewModel.submit()
+            advanceUntilIdle()
+
+            assertTrue("nothing may be sent", repository.startCalls.isEmpty())
+            assertEquals("the text must survive", instruction, viewModel.uiState.value.instruction)
+            val message = viewModel.uiState.value.errorMessage
+            assertTrue("unexpected: $message", message != null && message.contains("limit"))
+        }
+
+    @Test
+    fun `instruction exactly at the limit is accepted`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationCreationRepository().apply {
+            startHandler = { ApiResult.Success(task("READY", appConversationId = "conv_9")) }
+        }
+        val viewModel = viewModel(repository)
+        val instruction = "c".repeat(NewConversationViewModel.MAX_INSTRUCTION_LENGTH)
+
+        viewModel.onInstructionChange(instruction)
+        assertTrue(viewModel.uiState.value.canSubmit)
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertEquals(instruction, repository.startCalls.single().instruction)
+    }
+
+    @Test
+    fun `long server detail is shortened with a visible ellipsis`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationCreationRepository().apply {
+                startHandler = { ApiResult.Success(task("ERROR", detail = "d".repeat(400))) }
+            }
+            val viewModel = viewModel(repository)
+
+            viewModel.onInstructionChange("do the thing")
+            viewModel.submit()
+            advanceUntilIdle()
+
+            val message = viewModel.uiState.value.errorMessage.orEmpty()
+            assertTrue("expected an ellipsis in: $message", message.endsWith("…"))
+            assertTrue(message.length < 400)
+        }
 }

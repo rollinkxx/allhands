@@ -73,4 +73,10 @@
     <string name="chat_sandbox_chip">sandbox %1$s</string>
     <string name="chat_execution_chip">exec %1$s</string>
     <string name="chat_status_unknown">unknown</string>
+
+    <!-- Composer safety (v0.2.0) -->
+    <string name="chat_draft_counter">%1$d / %2$d</string>
+    <string name="chat_draft_too_long">Message is %1$d characters. The limit is %2$d.</string>
+    <string name="new_conversation_instruction_counter">%1$d / %2$d</string>
+    <string name="new_conversation_instruction_too_long">Instruction is %1$d characters. The limit is %2$d.</string>
 </resources>

@@ -40,6 +40,19 @@ class ConversationRepositoryTest {
     }
 
     @Test
+    fun `send message forwards the full text without truncation`() = runTest {
+        val repository = DefaultConversationRepository(FakeAuthRepository(apiKey = "key")) { api }
+        val text = "x".repeat(5_000)
+
+        repository.sendMessage("conv_1", text)
+
+        val call = api.sendCalls.single()
+        assertEquals("conv_1", call.first)
+        assertEquals(5_000, call.second.length)
+        assertEquals(text, call.second)
+    }
+
+    @Test
     fun `events and send message reach the api`() = runTest {
         val repository = DefaultConversationRepository(FakeAuthRepository(apiKey = "key")) { api }
 

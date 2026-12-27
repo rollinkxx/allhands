@@ -140,6 +140,9 @@ object ConversationDetailTestTags {
     const val EarlierError = "conversation_detail_earlier_error"
     const val NewMessages = "conversation_detail_new_messages"
     const val NewMessagesCount = "conversation_detail_new_messages_count"
+    const val DraftCounter = "conversation_detail_draft_counter"
+    const val DraftLimit = "conversation_detail_draft_limit"
+    const val TruncationWarning = "conversation_detail_truncation_warning"
     const val Title = "conversation_detail_title"
     const val SandboxChip = "conversation_detail_sandbox_chip"
     const val ExecutionChip = "conversation_detail_execution_chip"
@@ -258,6 +261,14 @@ fun ConversationDetailScreen(
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
     LaunchedEffect(atBottom) { onAtBottomChanged(atBottom) }
 
+    // The composer keeps the text until the server confirms, so a failed send never loses it.
+    LaunchedEffect(state.sendSequence, state.lastSendSucceeded) {
+        val sent = state.lastSentText
+        if (state.lastSendSucceeded && sent != null && draft.trim() == sent) {
+            draft = ""
+        }
+    }
+
     val copyText: (String) -> Unit = { text ->
         clipboard.setText(AnnotatedString(text))
         scope.launch { snackbarHostState.showSnackbar(copiedLabel) }
@@ -340,13 +351,11 @@ fun ConversationDetailScreen(
                 uploadMessage = state.uploadMessage,
                 uploadErrorMessage = state.uploadErrorMessage,
                 sendErrorMessage = state.sendErrorMessage,
+                truncationWarning = state.truncationWarning,
                 onAttachFile = onAttachFile,
                 onSend = {
                     val text = draft
-                    if (text.isNotBlank()) {
-                        onSend(text)
-                        draft = ""
-                    }
+                    if (text.isNotBlank()) onSend(text)
                 },
                 inputFocus = inputFocus,
             )
@@ -972,6 +981,7 @@ private fun InputBar(
     uploadMessage: String?,
     uploadErrorMessage: String?,
     sendErrorMessage: String?,
+    truncationWarning: String?,
     onAttachFile: () -> Unit,
     onSend: () -> Unit,
     inputFocus: FocusRequester,
@@ -988,7 +998,7 @@ private fun InputBar(
         ),
         label = "send-press",
     )
-    val enabled = draft.isNotBlank()
+    val enabled = draft.isNotBlank() && draft.length <= ConversationDetailViewModel.MAX_MESSAGE_LENGTH
     val background by animateColorAsState(
         targetValue = if (enabled) MaterialTheme.colorScheme.primary else colors.statusIdleBg,
         animationSpec = MotionSpecs.tweenOf(MotionSpecs.sendState, animationsEnabled),
@@ -1055,6 +1065,43 @@ private fun InputBar(
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag(ConversationDetailTestTags.SendError),
+                )
+            }
+            truncationWarning?.let {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag(ConversationDetailTestTags.TruncationWarning),
+                )
+            }
+            val tooLong = draft.length > ConversationDetailViewModel.MAX_MESSAGE_LENGTH
+            if (draft.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.chat_draft_counter,
+                        draft.length,
+                        ConversationDetailViewModel.MAX_MESSAGE_LENGTH,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (tooLong) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        colors.textSecondary
+                    },
+                    modifier = Modifier.testTag(ConversationDetailTestTags.DraftCounter),
+                )
+            }
+            if (tooLong) {
+                Text(
+                    text = stringResource(
+                        R.string.chat_draft_too_long,
+                        draft.length,
+                        ConversationDetailViewModel.MAX_MESSAGE_LENGTH,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag(ConversationDetailTestTags.DraftLimit),
                 )
             }
             Row(verticalAlignment = Alignment.Bottom) {

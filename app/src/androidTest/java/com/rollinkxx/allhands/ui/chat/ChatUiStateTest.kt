@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
@@ -45,6 +46,7 @@ import com.rollinkxx.allhands.ui.conversation.ConversationDetailRoute
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailScreen
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailTestTags
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailUiState
+import com.rollinkxx.allhands.ui.conversation.ConversationDetailViewModel
 import com.rollinkxx.allhands.ui.conversation.EntryState
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
 import org.junit.Assert.assertEquals
@@ -406,5 +408,99 @@ class ChatUiStateTest {
         waitForTag(ConversationDetailTestTags.entry("e2"))
         composeRule.onNodeWithText("./gradlew test").assertIsDisplayed()
         composeRule.onNodeWithText("BUILD SUCCESSFUL").assertIsDisplayed()
+    }
+
+    @Test
+    fun longDraftSurvivesPollingRecomposition() {
+        var poll = 0
+        val repository = FakeConversationRepository().apply {
+            eventsHandler = { _, _ ->
+                poll++
+                ApiResult.Success(
+                    ConversationEventPage(
+                        items = (1..poll).map { index ->
+                            userMessage("e$index", "polled message $index")
+                        },
+                    ),
+                )
+            }
+        }
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailRoute(
+                    conversationId = "conv_1",
+                    repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
+                    onBack = {},
+                    onSessionExpired = {},
+                    pollIntervalMillis = 300,
+                )
+            }
+        }
+        waitForTag(ConversationDetailTestTags.Input)
+        val longText = "draft ".repeat(200).trim()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).performTextInput(longText)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
+
+        // A poll that adds a row must not touch the composer.
+        waitForTag(ConversationDetailTestTags.entry("e2"))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.DraftCounter, useUnmergedTree = true)
+            .assertTextEquals("${longText.length} / ${ConversationDetailViewModel.MAX_MESSAGE_LENGTH}")
+    }
+
+    @Test
+    fun draftIsKeptWhenTheSendFails() {
+        val repository = FakeConversationRepository().apply {
+            sendResult = ApiResult.Failure(ApiError.Server(503))
+        }
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailRoute(
+                    conversationId = "conv_1",
+                    repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
+                    onBack = {},
+                    onSessionExpired = {},
+                    pollIntervalMillis = 60_000,
+                )
+            }
+        }
+        waitForTag(ConversationDetailTestTags.Input)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).performTextInput("keep this text")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Send).performClick()
+
+        waitForTag(ConversationDetailTestTags.SendError)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains("keep this text")
+        composeRule.onNodeWithText("Try again").assertIsDisplayed()
+        assertEquals(1, repository.sendCalls.size)
+    }
+
+    @Test
+    fun draftIsClearedOnlyAfterTheServerConfirms() {
+        val repository = FakeConversationRepository()
+        composeRule.setContent {
+            AllHandsTheme(animationsEnabled = false) {
+                ConversationDetailRoute(
+                    conversationId = "conv_1",
+                    repository = repository,
+                    filesRepository = FakeConversationFilesRepository(),
+                    onBack = {},
+                    onSessionExpired = {},
+                    pollIntervalMillis = 60_000,
+                )
+            }
+        }
+        waitForTag(ConversationDetailTestTags.Input)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Input).performTextInput("send me")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.Send).performClick()
+
+        composeRule.waitUntil(10_000) {
+            val node = composeRule.onNodeWithTag(ConversationDetailTestTags.Input)
+                .fetchSemanticsNode()
+            val text = node.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
+            text.isEmpty()
+        }
+        assertEquals(1, repository.sendCalls.size)
     }
 }

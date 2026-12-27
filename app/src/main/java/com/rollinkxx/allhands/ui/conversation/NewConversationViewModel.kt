@@ -32,8 +32,12 @@ data class NewConversationUiState(
 ) {
     val isBusy: Boolean get() = phase == StartPhase.Submitting || phase == StartPhase.Waiting
 
+    val instructionLength: Int get() = instruction.length
+
+    val isInstructionTooLong: Boolean get() = instructionLength > NewConversationViewModel.MAX_INSTRUCTION_LENGTH
+
     val canSubmit: Boolean
-        get() = instruction.isNotBlank() && !isBusy && phase != StartPhase.Ready
+        get() = instruction.isNotBlank() && !isInstructionTooLong && !isBusy && phase != StartPhase.Ready
 }
 
 /** Human-readable progress text for the start-task statuses returned by the API. */
@@ -73,6 +77,16 @@ class NewConversationViewModel(
 
     fun submit() {
         val snapshot = _uiState.value
+        if (snapshot.isInstructionTooLong) {
+            // Never cut the instruction: refuse it and keep the text so the user can edit it.
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Instruction is ${snapshot.instructionLength} characters. " +
+                        "The limit is $MAX_INSTRUCTION_LENGTH.",
+                )
+            }
+            return
+        }
         if (!snapshot.canSubmit) return
 
         _uiState.update {
@@ -178,18 +192,27 @@ class NewConversationViewModel(
         }
     }
 
+    /**
+     * Server error text is display-only. It is shortened with a visible ellipsis so a long detail
+     * cannot flood the screen, and the shortening is never silent.
+     */
     private fun describeServerFailure(detail: String?): String {
-        val trimmed = detail?.trim()?.take(MAX_DETAIL_LENGTH)
-        return if (trimmed.isNullOrEmpty()) {
-            "The conversation could not be started."
+        val trimmed = detail?.trim()
+        if (trimmed.isNullOrEmpty()) return "The conversation could not be started."
+        val shown = if (trimmed.length > MAX_DETAIL_LENGTH) {
+            trimmed.take(MAX_DETAIL_LENGTH) + "…"
         } else {
-            "The conversation could not be started: $trimmed"
+            trimmed
         }
+        return "The conversation could not be started: $shown"
     }
 
     companion object {
         const val DEFAULT_POLL_INTERVAL_MILLIS = 2_000L
         const val DEFAULT_START_TIMEOUT_MILLIS = 180_000L
+
+        /** Client-side guard, not a server limit. Over this the submit is refused, never cut. */
+        const val MAX_INSTRUCTION_LENGTH = 4_000
         private const val MAX_DETAIL_LENGTH = 300
         private const val TIMEOUT_MESSAGE =
             "The conversation did not become ready in time. It may still start, so check the " +
