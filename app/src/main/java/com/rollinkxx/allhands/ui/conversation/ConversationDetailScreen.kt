@@ -1099,20 +1099,13 @@ private fun AttachmentRow(
                 )
             }
 
-            EntryState.UPLOADED_UNVERIFIED -> if (entry.failureMessage != null) {
-                AttachmentStatusWithRetry(
-                    label = stringResource(R.string.chat_attachment_unverified),
-                    failure = entry.failureMessage,
-                    entryId = entry.id,
-                    canRetry = attachment?.sourceAvailable != false,
-                    onRetry = onRetry,
-                )
-            } else {
-                AttachmentStatusText(
-                    text = stringResource(R.string.chat_attachment_unverified),
-                    entryId = entry.id,
-                )
-            }
+            EntryState.UPLOADED_UNVERIFIED -> AttachmentStatusWithRetry(
+                label = stringResource(R.string.chat_attachment_unverified),
+                failure = entry.failureMessage,
+                entryId = entry.id,
+                canRetry = attachment?.sourceAvailable != false,
+                onRetry = onRetry,
+            )
 
             else -> AttachmentStatusText(
                 text = stringResource(R.string.chat_attachment_sent),
