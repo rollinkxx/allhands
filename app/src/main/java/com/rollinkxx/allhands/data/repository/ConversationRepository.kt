@@ -14,6 +14,7 @@ interface ConversationRepository {
         titleQuery: String?,
         pageId: String?,
         limit: Int = OpenHandsApi.DEFAULT_LIMIT,
+        updatedAfter: String? = null,
     ): ApiResult<AppConversationPage>
 
     suspend fun loadEvents(
@@ -37,8 +38,14 @@ class DefaultConversationRepository(
         titleQuery: String?,
         pageId: String?,
         limit: Int,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> = withClient { client ->
-        client.searchAppConversations(limit = limit, pageId = pageId, titleQuery = titleQuery)
+        client.searchAppConversations(
+            limit = limit,
+            pageId = pageId,
+            titleQuery = titleQuery,
+            updatedAfter = updatedAfter,
+        )
     }
 
     override suspend fun loadEvents(

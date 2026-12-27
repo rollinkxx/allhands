@@ -31,12 +31,18 @@ class ConversationRepositoryTest {
     fun `search forwards title query and page id`() = runTest {
         val repository = DefaultConversationRepository(FakeAuthRepository(apiKey = "key")) { api }
 
-        repository.searchConversations(titleQuery = "android", pageId = "20", limit = 5)
+        repository.searchConversations(
+            titleQuery = "android",
+            pageId = "20",
+            limit = 5,
+            updatedAfter = "2026-11-27T04:11:00Z",
+        )
 
         val call = api.searchCalls.single()
         assertEquals("android", call.titleQuery)
         assertEquals("20", call.pageId)
         assertEquals(5, call.limit)
+        assertEquals("2026-11-27T04:11:00Z", call.updatedAfter)
     }
 
     @Test

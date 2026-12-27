@@ -2,6 +2,7 @@ package com.rollinkxx.allhands.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -105,7 +106,7 @@ class ConversationDetailRouteTest {
         composeRule.onNodeWithText("On it.").assertIsDisplayed()
         composeRule.onNodeWithText("ls -la").assertIsDisplayed()
         composeRule.onNodeWithText("README.md").assertIsDisplayed()
-        composeRule.onNodeWithText("ConversationStateUpdateEvent").assertIsDisplayed()
+        composeRule.onNodeWithText("FutureUnknownEvent").assertIsDisplayed()
         composeRule.onNodeWithText("never-rendered").assertDoesNotExist()
     }
 
@@ -162,7 +163,7 @@ class ConversationDetailRouteTest {
             timestamp = "2026-12-26T10:00:00Z",
             sender = ChatSender.USER,
             state = EntryState.SENT,
-            attachment = AttachmentInfo("report.txt", 5),
+            attachment = AttachmentInfo("report.txt", 5, "uploads/report.txt"),
         )
         composeRule.setContent {
             AllHandsTheme {
@@ -183,8 +184,120 @@ class ConversationDetailRouteTest {
         }
 
         composeRule.onNodeWithText("Sent to agent").assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.attachmentSize("upload-1"))
+            .assertTextEquals("5 B")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.attachmentPath("upload-1"))
+            .assertTextEquals("uploads/report.txt")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.attachmentIcon("upload-1"))
+            .assertIsDisplayed()
         composeRule.onNodeWithTag(ConversationDetailTestTags.status("upload-1"))
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun attachmentRowShowsUnverifiedAndKeepsRetry() {
+        val entry = ChatEntry(
+            id = "upload-2",
+            kind = ChatEntryKind.ATTACHMENT,
+            label = "Attachment",
+            body = null,
+            timestamp = "2026-12-26T10:00:00Z",
+            sender = ChatSender.USER,
+            state = EntryState.UPLOADED_UNVERIFIED,
+            attachment = AttachmentInfo("report.txt", 2_048, "uploads/report.txt"),
+        )
+        composeRule.setContent {
+            AllHandsTheme {
+                ConversationDetailScreen(
+                    state = ConversationDetailUiState(
+                        conversationId = "conv_1",
+                        isLoading = false,
+                        entries = listOf(entry),
+                        rows = ChatRows.build(listOf(entry)),
+                        totalEntries = 1,
+                    ),
+                    onSend = {},
+                    onRetry = {},
+                    onBack = {},
+                    onAttachFile = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Uploaded to workspace, not verified").assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.retryUpload("upload-2"))
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun restoredAttachmentAsksToPickAgainAndHidesRetry() {
+        val entry = ChatEntry(
+            id = "upload-3",
+            kind = ChatEntryKind.ATTACHMENT,
+            label = "Attachment",
+            body = null,
+            timestamp = "2026-12-26T10:00:00Z",
+            sender = ChatSender.USER,
+            state = EntryState.CANCELLED,
+            attachment = AttachmentInfo(
+                fileName = "report.txt",
+                sizeBytes = 5,
+                relativePath = "uploads/report.txt",
+                sourceAvailable = false,
+            ),
+            failureMessage = "Pick the file again after the app restarts",
+        )
+        composeRule.setContent {
+            AllHandsTheme {
+                ConversationDetailScreen(
+                    state = ConversationDetailUiState(
+                        conversationId = "conv_1",
+                        isLoading = false,
+                        entries = listOf(entry),
+                        rows = ChatRows.build(listOf(entry)),
+                        totalEntries = 1,
+                    ),
+                    onSend = {},
+                    onRetry = {},
+                    onBack = {},
+                    onAttachFile = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Pick the file again after the app restarts").assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.retryUpload("upload-3"))
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun uploadBarShowsPhaseProgressAndCancel() {
+        var cancelled = 0
+        composeRule.setContent {
+            AllHandsTheme {
+                ConversationDetailScreen(
+                    state = ConversationDetailUiState(
+                        conversationId = "conv_1",
+                        isLoading = false,
+                        isUploading = true,
+                        uploadPhase = com.rollinkxx.allhands.data.upload.UploadPhase.UPLOADING,
+                        uploadBytesSent = 50,
+                        uploadTotalBytes = 100,
+                        uploadEntryId = "upload-4",
+                    ),
+                    onSend = {},
+                    onRetry = {},
+                    onBack = {},
+                    onAttachFile = {},
+                    onCancelUpload = { cancelled++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(ConversationDetailTestTags.UploadProgress)
+            .assertTextContains("Uploading… 50%")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.UploadCancel).performClick()
+        composeRule.waitUntil(5_000) { cancelled == 1 }
     }
 
     @Test

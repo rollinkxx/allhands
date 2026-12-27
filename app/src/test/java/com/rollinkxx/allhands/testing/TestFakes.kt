@@ -23,6 +23,9 @@ import com.rollinkxx.allhands.data.secure.AuthIdentity
 import com.rollinkxx.allhands.data.secure.KeyValueStore
 import com.rollinkxx.allhands.data.secure.SecretCipher
 import com.rollinkxx.allhands.data.upload.AgentServerApi
+import com.rollinkxx.allhands.data.upload.UploadOutcome
+import com.rollinkxx.allhands.data.upload.UploadPhase
+import com.rollinkxx.allhands.data.upload.UploadProgress
 import com.rollinkxx.allhands.data.upload.AgentServerEndpoint
 import com.rollinkxx.allhands.data.upload.UploadSource
 import javax.crypto.Cipher
@@ -110,7 +113,12 @@ class FakeAuthRepository(var apiKey: String? = null) : AuthRepository {
     }
 }
 
-data class SearchCall(val titleQuery: String?, val pageId: String?, val limit: Int)
+data class SearchCall(
+    val titleQuery: String?,
+    val pageId: String?,
+    val limit: Int,
+    val updatedAfter: String? = null,
+)
 
 class FakeOpenHandsApi : OpenHandsApi {
     var userResult: ApiResult<User> = ApiResult.Success(User(id = "user_1", email = "dev@example.com"))
@@ -134,8 +142,9 @@ class FakeOpenHandsApi : OpenHandsApi {
         limit: Int,
         pageId: String?,
         titleQuery: String?,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> {
-        searchCalls += SearchCall(titleQuery, pageId, limit)
+        searchCalls += SearchCall(titleQuery, pageId, limit, updatedAfter)
         return searchResult
     }
 
@@ -167,8 +176,8 @@ class FakeOpenHandsApi : OpenHandsApi {
 }
 
 class FakeConversationRepository : ConversationRepository {
-    var searchHandler: suspend (String?, String?, Int) -> ApiResult<AppConversationPage> =
-        { _, _, _ -> ApiResult.Success(AppConversationPage()) }
+    var searchHandler: suspend (String?, String?, Int, String?) -> ApiResult<AppConversationPage> =
+        { _, _, _, _ -> ApiResult.Success(AppConversationPage()) }
     var eventsHandler: suspend (String, Int) -> ApiResult<ConversationEventPage> =
         { _, _ -> ApiResult.Success(ConversationEventPage()) }
     var sendHandler: suspend (String, String) -> ApiResult<Unit> = { _, _ -> ApiResult.Success(Unit) }
@@ -185,9 +194,10 @@ class FakeConversationRepository : ConversationRepository {
         titleQuery: String?,
         pageId: String?,
         limit: Int,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> {
-        searchCalls += SearchCall(titleQuery, pageId, limit)
-        return searchHandler(titleQuery, pageId, limit)
+        searchCalls += SearchCall(titleQuery, pageId, limit, updatedAfter)
+        return searchHandler(titleQuery, pageId, limit, updatedAfter)
     }
 
     override suspend fun loadEvents(
@@ -261,13 +271,19 @@ class FakeConversationCreationRepository : ConversationCreationRepository {
 }
 
 class FakeConversationFilesRepository : ConversationFilesRepository {
-    var uploadHandler: suspend (String, UploadSource) -> ApiResult<Unit> =
-        { _, _ -> ApiResult.Success(Unit) }
+    var uploadHandler: suspend (String, UploadSource) -> ApiResult<UploadOutcome> =
+        { _, _ -> ApiResult.Success(UploadOutcome(verified = true)) }
+    var progressDuringUpload: ((UploadProgress) -> Unit) -> Unit = {}
 
     val uploadCalls = mutableListOf<Pair<String, UploadSource>>()
 
-    override suspend fun uploadFile(conversationId: String, source: UploadSource): ApiResult<Unit> {
+    override suspend fun uploadFile(
+        conversationId: String,
+        source: UploadSource,
+        onProgress: (UploadProgress) -> Unit,
+    ): ApiResult<UploadOutcome> {
         uploadCalls += conversationId to source
+        progressDuringUpload(onProgress)
         return uploadHandler(conversationId, source)
     }
 }
@@ -279,7 +295,7 @@ data class AgentUploadCall(
 
 class FakeAgentServerApi(
     var workspaceResult: ApiResult<String> = ApiResult.Success("/workspace/project/allhands"),
-    var uploadResult: ApiResult<Unit> = ApiResult.Success(Unit),
+    var uploadResult: ApiResult<UploadOutcome> = ApiResult.Success(UploadOutcome(verified = true)),
 ) : AgentServerApi {
 
     val workspaceCalls = mutableListOf<Pair<AgentServerEndpoint, String>>()
@@ -298,8 +314,11 @@ class FakeAgentServerApi(
         sessionApiKey: String,
         absolutePath: String,
         source: UploadSource,
-    ): ApiResult<Unit> {
+        onProgress: (UploadProgress) -> Unit,
+    ): ApiResult<UploadOutcome> {
         uploadCalls += AgentUploadCall(absolutePath, source)
+        onProgress(UploadProgress(UploadPhase.UPLOADING, source.lengthBytes, source.lengthBytes))
+        onProgress(UploadProgress(UploadPhase.VERIFYING, source.lengthBytes, source.lengthBytes))
         return uploadResult
     }
 }

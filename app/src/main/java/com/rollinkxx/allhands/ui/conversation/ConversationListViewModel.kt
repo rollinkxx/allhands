@@ -8,6 +8,8 @@ import com.rollinkxx.allhands.data.api.model.AppConversation
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.ui.requiresReauthentication
 import com.rollinkxx.allhands.ui.toUserMessage
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,9 @@ class ConversationListViewModel(
     private val repository: ConversationRepository,
     private val pageSize: Int = OpenHandsApi.DEFAULT_LIMIT,
     private val searchDebounceMillis: Long = 300,
+    private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val recentWindowDays: Long = 30,
+    private val recentLimit: Int = 100,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ConversationListUiState())
@@ -42,6 +47,9 @@ class ConversationListViewModel(
     private var started = false
     private var queryJob: Job? = null
     private var requestGeneration = 0
+    private var recentNextPageId: String? = null
+    private var historyNextPageId: String? = null
+    private var recentAfterFilter: String? = null
 
     fun start() {
         if (started) return
@@ -62,36 +70,64 @@ class ConversationListViewModel(
         val generation = ++requestGeneration
         viewModelScope.launch {
             _uiState.update { current ->
-                val next = if (isPullToRefresh) {
+                if (isPullToRefresh) {
                     current.copy(isRefreshing = true, errorMessage = null)
                 } else {
                     current.copy(isLoading = true, errorMessage = null, loadMoreErrorMessage = null)
                 }
-                next
             }
             val query = _uiState.value.query
-            val result = repository.searchConversations(titleQuery = query, pageId = null, limit = pageSize)
+            val updatedAfter = recentAfterFilter()
+            val recent = repository.searchConversations(
+                titleQuery = query,
+                pageId = null,
+                limit = recentLimit,
+                updatedAfter = updatedAfter,
+            )
             if (generation != requestGeneration) return@launch
-            when (result) {
-                is ApiResult.Success -> _uiState.update {
-                    it.copy(
-                        items = result.value.items.distinctBy { item -> item.id },
-                        nextPageId = result.value.nextPageId,
-                        isLoading = false,
-                        isRefreshing = false,
-                        errorMessage = null,
+            if (recent is ApiResult.Failure) {
+                publishFailure(recent)
+                return@launch
+            }
+            val history = repository.searchConversations(
+                titleQuery = query,
+                pageId = null,
+                limit = pageSize,
+                updatedAfter = null,
+            )
+            if (generation != requestGeneration) return@launch
+            when (history) {
+                is ApiResult.Success -> {
+                    recentAfterFilter = updatedAfter
+                    recentNextPageId = (recent as ApiResult.Success).value.nextPageId
+                    historyNextPageId = history.value.nextPageId
+                    val merged = sortByRecentActivity(
+                        (recent.value.items + history.value.items),
                     )
+                    _uiState.update {
+                        it.copy(
+                            items = merged,
+                            nextPageId = recentNextPageId ?: historyNextPageId,
+                            isLoading = false,
+                            isRefreshing = false,
+                            errorMessage = null,
+                        )
+                    }
                 }
 
-                is ApiResult.Failure -> _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        errorMessage = result.error.toUserMessage(),
-                        sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
-                    )
-                }
+                is ApiResult.Failure -> publishFailure(history)
             }
+        }
+    }
+
+    private fun publishFailure(failure: ApiResult.Failure) {
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isRefreshing = false,
+                errorMessage = failure.error.toUserMessage(),
+                sessionExpired = it.sessionExpired || failure.error.requiresReauthentication(),
+            )
         }
     }
 
@@ -99,21 +135,28 @@ class ConversationListViewModel(
 
     fun loadMore() {
         val state = _uiState.value
-        val nextPageId = state.nextPageId ?: return
         if (state.isLoading || state.isRefreshing || state.isLoadingMore) return
+        val recentCursor = recentNextPageId
+        val historyCursor = historyNextPageId
+        val pageId = recentCursor ?: historyCursor ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true, loadMoreErrorMessage = null) }
             val result = repository.searchConversations(
                 titleQuery = _uiState.value.query,
-                pageId = nextPageId,
-                limit = pageSize,
+                pageId = pageId,
+                limit = if (recentCursor != null) recentLimit else pageSize,
+                updatedAfter = if (recentCursor != null) recentAfterFilter else null,
             )
             when (result) {
                 is ApiResult.Success -> _uiState.update { current ->
-                    val merged = (current.items + result.value.items).distinctBy { item -> item.id }
+                    if (recentCursor != null) {
+                        recentNextPageId = result.value.nextPageId
+                    } else {
+                        historyNextPageId = result.value.nextPageId
+                    }
                     current.copy(
-                        items = merged,
-                        nextPageId = result.value.nextPageId,
+                        items = sortByRecentActivity(current.items + result.value.items),
+                        nextPageId = recentNextPageId ?: historyNextPageId,
                         isLoadingMore = false,
                         loadMoreErrorMessage = null,
                     )
@@ -129,4 +172,16 @@ class ConversationListViewModel(
             }
         }
     }
+
+    private fun recentAfterFilter(): String =
+        Instant.ofEpochMilli(nowMillis()).minus(Duration.ofDays(recentWindowDays)).toString()
+
+    private fun sortByRecentActivity(items: List<AppConversation>): List<AppConversation> =
+        items.distinctBy { it.id }.sortedWith(
+            compareByDescending<AppConversation> {
+                parseEventInstant(it.updatedAt)?.toEpochMilli() ?: Long.MIN_VALUE
+            }.thenByDescending {
+                parseEventInstant(it.createdAt)?.toEpochMilli() ?: Long.MIN_VALUE
+            }.thenBy { it.id },
+        )
 }

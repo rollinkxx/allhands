@@ -31,7 +31,7 @@ sealed interface ApiError {
     ) : ApiError
 }
 
-enum class UploadStage { UPLOAD_RESPONSE, VERIFY_FILE }
+enum class UploadStage { RESOLVING, WORKSPACE, UPLOAD_RESPONSE, VERIFY_FILE }
 
 enum class LocalFailure {
     EmptyFile,

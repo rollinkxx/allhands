@@ -3,12 +3,18 @@ package com.rollinkxx.allhands.data.repository
 import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.LocalFailure
+import com.rollinkxx.allhands.data.api.UploadStage
 import com.rollinkxx.allhands.data.api.model.AppConversation
+import com.rollinkxx.allhands.data.upload.AgentServerApi
+import com.rollinkxx.allhands.data.upload.AgentServerEndpoint
+import com.rollinkxx.allhands.data.upload.UploadOutcome
+import com.rollinkxx.allhands.data.upload.UploadPhase
 import com.rollinkxx.allhands.data.upload.UploadRules
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.testing.FakeAgentServerApi
 import com.rollinkxx.allhands.testing.FakeAuthRepository
 import com.rollinkxx.allhands.testing.FakeOpenHandsApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -147,7 +153,7 @@ class ConversationFilesRepositoryTest {
 
         val result = repository().uploadFile(conversationId, source)
 
-        assertEquals(ApiResult.Success(Unit), result)
+        assertEquals(ApiResult.Success(UploadOutcome(verified = true)), result)
         assertEquals(1, agentServer.workspaceCalls.size)
         val (endpoint, sessionKey) = agentServer.workspaceCalls.single()
         assertEquals("https://sandbox.prod-runtime.all-hands.dev/", endpoint.baseUrl.toString())
@@ -159,6 +165,67 @@ class ConversationFilesRepositoryTest {
         assertEquals(5L, upload.source.lengthBytes)
         assertEquals("text/plain", upload.source.contentType)
         assertEquals("hello", upload.source.openStream().bufferedReader().use { it.readText() })
+    }
+
+    @Test
+    fun `upload reports every stage in order`() = runTest {
+        api.conversationsResult = ApiResult.Success(listOf(conversation()))
+        val phases = mutableListOf<UploadPhase>()
+
+        repository().uploadFile(
+            conversationId,
+            UploadSource.fromBytes("report.txt", "hello".encodeToByteArray()),
+        ) { progress -> phases += progress.phase }
+
+        assertEquals(
+            listOf(
+                UploadPhase.RESOLVING,
+                UploadPhase.WORKSPACE,
+                UploadPhase.UPLOADING,
+                UploadPhase.VERIFYING,
+            ),
+            phases,
+        )
+    }
+
+    @Test
+    fun `workspace stage times out with a phase-specific failure`() = runTest {
+        api.conversationsResult = ApiResult.Success(listOf(conversation()))
+        val slowServer = object : AgentServerApi {
+            override suspend fun workspaceDirectory(
+                endpoint: AgentServerEndpoint,
+                sessionApiKey: String,
+            ): ApiResult<String> {
+                delay(20_000)
+                return ApiResult.Success("/workspace/project/allhands")
+            }
+
+            override suspend fun uploadFile(
+                endpoint: AgentServerEndpoint,
+                sessionApiKey: String,
+                absolutePath: String,
+                source: UploadSource,
+                onProgress: (com.rollinkxx.allhands.data.upload.UploadProgress) -> Unit,
+            ): ApiResult<UploadOutcome> =
+                ApiResult.Success(UploadOutcome(verified = true))
+        }
+        val repository = DefaultConversationFilesRepository(
+            authRepository = FakeAuthRepository(apiKey = "cloud-key"),
+            clientFactory = { api },
+            agentServerApi = slowServer,
+        )
+
+        val result = repository.uploadFile(
+            conversationId,
+            UploadSource.fromBytes("report.txt", "hello".toByteArray()),
+        )
+
+        assertTrue(result is ApiResult.Failure)
+        val error = (result as ApiResult.Failure).error
+        assertTrue(error is ApiError.UploadFailed)
+        val upload = error as ApiError.UploadFailed
+        assertEquals(UploadStage.WORKSPACE, upload.stage)
+        assertTrue(upload.reason.contains("15"))
     }
 
     @Test

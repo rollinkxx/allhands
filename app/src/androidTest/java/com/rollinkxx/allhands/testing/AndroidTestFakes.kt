@@ -13,6 +13,8 @@ import com.rollinkxx.allhands.data.repository.ConversationCreationRepository
 import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.repository.StartConversationInput
+import com.rollinkxx.allhands.data.upload.UploadOutcome
+import com.rollinkxx.allhands.data.upload.UploadProgress
 import com.rollinkxx.allhands.data.upload.UploadSource
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,6 +31,7 @@ class FakeConversationRepository : ConversationRepository {
         titleQuery: String?,
         pageId: String?,
         limit: Int,
+        updatedAfter: String?,
     ): ApiResult<AppConversationPage> = searchResult
 
     override suspend fun loadEvents(
@@ -94,17 +97,21 @@ fun observationEvent(id: String, text: String) = ConversationEvent(
 
 fun unknownEvent(id: String) = ConversationEvent(
     id = id,
-    kind = "ConversationStateUpdateEvent",
+    kind = "FutureUnknownEvent",
     source = "environment",
     timestamp = "2026-12-26T10:00:12Z",
     value = JsonObject(mapOf("api_key" to JsonPrimitive("never-rendered"))),
 )
 
 class FakeConversationFilesRepository : ConversationFilesRepository {
-    var uploadResult: ApiResult<Unit> = ApiResult.Success(Unit)
+    var uploadResult: ApiResult<UploadOutcome> = ApiResult.Success(UploadOutcome(verified = true))
     val uploadCalls = mutableListOf<Pair<String, UploadSource>>()
 
-    override suspend fun uploadFile(conversationId: String, source: UploadSource): ApiResult<Unit> {
+    override suspend fun uploadFile(
+        conversationId: String,
+        source: UploadSource,
+        onProgress: (UploadProgress) -> Unit,
+    ): ApiResult<UploadOutcome> {
         uploadCalls += conversationId to source
         return uploadResult
     }

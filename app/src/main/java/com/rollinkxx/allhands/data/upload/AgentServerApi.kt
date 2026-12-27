@@ -7,8 +7,12 @@ import com.rollinkxx.allhands.data.api.UploadStage
 import com.rollinkxx.allhands.data.api.apiErrorForStatus
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -19,7 +23,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
-import okio.source
 
 /** Agent-server (sandbox) API. Authenticates with X-Session-API-Key, never with the Cloud key. */
 interface AgentServerApi {
@@ -30,7 +33,8 @@ interface AgentServerApi {
         sessionApiKey: String,
         absolutePath: String,
         source: UploadSource,
-    ): ApiResult<Unit>
+        onProgress: (UploadProgress) -> Unit = {},
+    ): ApiResult<UploadOutcome>
 }
 
 class OkHttpAgentServerApi(
@@ -41,14 +45,14 @@ class OkHttpAgentServerApi(
     override suspend fun workspaceDirectory(
         endpoint: AgentServerEndpoint,
         sessionApiKey: String,
-    ): ApiResult<String> = withContext(Dispatchers.IO) {
+    ): ApiResult<String> {
         val request = Request.Builder()
             .url(endpoint.conversationInfoUrl())
             .header(SESSION_HEADER, sessionApiKey)
             .header("Accept", "application/json")
             .get()
             .build()
-        execute(request) { body ->
+        return execute(request) { body ->
             val info = json.decodeFromString(AgentConversationInfo.serializer(), body)
             info.workspace?.workingDir
                 ?: throw SerializationException("Agent server did not report a workspace directory")
@@ -60,7 +64,32 @@ class OkHttpAgentServerApi(
         sessionApiKey: String,
         absolutePath: String,
         source: UploadSource,
-    ): ApiResult<Unit> = withContext(Dispatchers.IO) {
+        onProgress: (UploadProgress) -> Unit,
+    ): ApiResult<UploadOutcome> {
+        val host = endpoint.baseUrl.host
+        onProgress(UploadProgress(UploadPhase.UPLOADING, 0L, source.lengthBytes))
+        return withTimeoutOrNull(UPLOAD_TIMEOUT_MILLIS) {
+            performUpload(endpoint, sessionApiKey, absolutePath, source, onProgress)
+        } ?: ApiResult.Failure(
+            uploadFailure(
+                UploadStage.UPLOAD_RESPONSE,
+                host,
+                absolutePath,
+                null,
+                null,
+                sessionApiKey,
+                "upload timed out after ${UPLOAD_TIMEOUT_MILLIS / 1_000} seconds",
+            ),
+        )
+    }
+
+    private suspend fun performUpload(
+        endpoint: AgentServerEndpoint,
+        sessionApiKey: String,
+        absolutePath: String,
+        source: UploadSource,
+        onProgress: (UploadProgress) -> Unit,
+    ): ApiResult<UploadOutcome> {
         val host = endpoint.baseUrl.host
         val uploadUrl = endpoint.fileUploadUrl().newBuilder()
             .addQueryParameter("path", absolutePath)
@@ -69,6 +98,9 @@ class OkHttpAgentServerApi(
             contentType = source.contentType?.toMediaTypeOrNull(),
             length = source.lengthBytes,
             openStream = source::openStream,
+            onProgress = { sent ->
+                onProgress(UploadProgress(UploadPhase.UPLOADING, sent, source.lengthBytes))
+            },
         )
         val multipart = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
@@ -80,81 +112,10 @@ class OkHttpAgentServerApi(
             .header("Accept", "application/json")
             .post(multipart)
             .build()
-        try {
-            httpClient.newCall(request).execute().use { response ->
-                val status = response.code
-                val body = response.body.string()
-                if (!response.isSuccessful) {
-                    return@withContext ApiResult.Failure(
-                        uploadFailure(
-                            UploadStage.UPLOAD_RESPONSE,
-                            host,
-                            absolutePath,
-                            status,
-                            body,
-                            sessionApiKey,
-                            "server rejected the upload",
-                        ),
-                    )
-                }
-                val parsed = try {
-                    json.decodeFromString(FileUploadResult.serializer(), body)
-                } catch (serialization: SerializationException) {
-                    return@withContext ApiResult.Failure(
-                        uploadFailure(
-                            UploadStage.UPLOAD_RESPONSE,
-                            host,
-                            absolutePath,
-                            status,
-                            body,
-                            sessionApiKey,
-                            "response was not valid JSON",
-                        ),
-                    )
-                }
-                if (parsed.success != true) {
-                    return@withContext ApiResult.Failure(
-                        uploadFailure(
-                            UploadStage.UPLOAD_RESPONSE,
-                            host,
-                            absolutePath,
-                            status,
-                            body,
-                            sessionApiKey,
-                            "response did not report success=true",
-                        ),
-                    )
-                }
-                if (parsed.fileSize == null) {
-                    return@withContext ApiResult.Failure(
-                        uploadFailure(
-                            UploadStage.UPLOAD_RESPONSE,
-                            host,
-                            absolutePath,
-                            status,
-                            body,
-                            sessionApiKey,
-                            "response did not include file_size",
-                        ),
-                    )
-                }
-                if (parsed.fileSize != source.lengthBytes) {
-                    return@withContext ApiResult.Failure(
-                        uploadFailure(
-                            UploadStage.UPLOAD_RESPONSE,
-                            host,
-                            absolutePath,
-                            status,
-                            body,
-                            sessionApiKey,
-                            "server wrote ${parsed.fileSize} bytes, expected ${source.lengthBytes}",
-                        ),
-                    )
-                }
-                verifyFile(endpoint, sessionApiKey, absolutePath, source.lengthBytes)
-            }
+        val response = try {
+            executeAsync(request)
         } catch (io: IOException) {
-            ApiResult.Failure(
+            return ApiResult.Failure(
                 uploadFailure(
                     UploadStage.UPLOAD_RESPONSE,
                     host,
@@ -166,145 +127,108 @@ class OkHttpAgentServerApi(
                 ),
             )
         }
+        val status = response.code
+        val body = response.body
+        if (status !in 200..299) {
+            return ApiResult.Failure(
+                uploadFailure(
+                    UploadStage.UPLOAD_RESPONSE,
+                    host,
+                    absolutePath,
+                    status,
+                    body,
+                    sessionApiKey,
+                    "server rejected the upload",
+                ),
+            )
+        }
+        val parsed = try {
+            json.decodeFromString(FileUploadResult.serializer(), body)
+        } catch (serialization: SerializationException) {
+            return ApiResult.Failure(
+                uploadFailure(
+                    UploadStage.UPLOAD_RESPONSE,
+                    host,
+                    absolutePath,
+                    status,
+                    body,
+                    sessionApiKey,
+                    "response was not valid JSON",
+                ),
+            )
+        }
+        if (parsed.success != true) {
+            return ApiResult.Failure(
+                uploadFailure(
+                    UploadStage.UPLOAD_RESPONSE,
+                    host,
+                    absolutePath,
+                    status,
+                    body,
+                    sessionApiKey,
+                    "response did not report success=true",
+                ),
+            )
+        }
+        if (parsed.fileSize == null) {
+            return ApiResult.Failure(
+                uploadFailure(
+                    UploadStage.UPLOAD_RESPONSE,
+                    host,
+                    absolutePath,
+                    status,
+                    body,
+                    sessionApiKey,
+                    "response did not include file_size",
+                ),
+            )
+        }
+        if (parsed.fileSize != source.lengthBytes) {
+            return ApiResult.Failure(
+                uploadFailure(
+                    UploadStage.UPLOAD_RESPONSE,
+                    host,
+                    absolutePath,
+                    status,
+                    body,
+                    sessionApiKey,
+                    "server wrote ${parsed.fileSize} bytes, expected ${source.lengthBytes}",
+                ),
+            )
+        }
+
+        onProgress(UploadProgress(UploadPhase.VERIFYING, source.lengthBytes, source.lengthBytes))
+        return withTimeoutOrNull(VERIFY_TIMEOUT_MILLIS) {
+            verifyFile(endpoint, sessionApiKey, absolutePath, source.lengthBytes)
+        } ?: ApiResult.Failure(
+            uploadFailure(
+                UploadStage.VERIFY_FILE,
+                host,
+                absolutePath,
+                null,
+                null,
+                sessionApiKey,
+                "verification timed out after ${VERIFY_TIMEOUT_MILLIS / 1_000} seconds",
+            ),
+        )
     }
 
     /**
-     * Proves the file landed without downloading it when the server can answer cheaply:
-     * HEAD content-length, then a one-byte Range total, then a full GET as the last resort.
+     * A one-byte Range request is the only verification the client performs. If the server ignores
+     * Range or does not report a total, the upload is accepted as unverified instead of downloading
+     * the whole file again.
      */
-    private fun verifyFile(
+    private suspend fun verifyFile(
         endpoint: AgentServerEndpoint,
         sessionApiKey: String,
         absolutePath: String,
         expectedSize: Long,
-    ): ApiResult<Unit> {
+    ): ApiResult<UploadOutcome> {
         val host = endpoint.baseUrl.host
         val downloadUrl = endpoint.baseUrl.newBuilder()
             .addPathSegments("api/file/download")
             .addQueryParameter("path", absolutePath)
             .build()
-
-        when (val head = headCheck(host, sessionApiKey, downloadUrl, absolutePath, expectedSize)) {
-            VerificationCheck.Verified -> return ApiResult.Success(Unit)
-            is VerificationCheck.Failed -> return ApiResult.Failure(head.error)
-            VerificationCheck.Inconclusive -> Unit
-        }
-        when (val range = rangeCheck(host, sessionApiKey, downloadUrl, absolutePath, expectedSize)) {
-            VerificationCheck.Verified -> return ApiResult.Success(Unit)
-            is VerificationCheck.Failed -> return ApiResult.Failure(range.error)
-            VerificationCheck.Inconclusive -> Unit
-        }
-        val request = Request.Builder()
-            .url(downloadUrl)
-            .header(SESSION_HEADER, sessionApiKey)
-            .header("Accept", "application/octet-stream")
-            .get()
-            .build()
-        return try {
-            executeVerification(request).use { response ->
-                val status = response.code
-                if (!response.isSuccessful) {
-                    return ApiResult.Failure(
-                        uploadFailure(
-                            UploadStage.VERIFY_FILE,
-                            host,
-                            absolutePath,
-                            status,
-                            response.body.string(),
-                            sessionApiKey,
-                            "verification download failed",
-                        ),
-                    )
-                }
-                when (val check = fullResponseCheck(
-                    response = response,
-                    host = host,
-                    sessionApiKey = sessionApiKey,
-                    absolutePath = absolutePath,
-                    expectedSize = expectedSize,
-                )) {
-                    VerificationCheck.Verified -> ApiResult.Success(Unit)
-                    is VerificationCheck.Failed -> ApiResult.Failure(check.error)
-                    VerificationCheck.Inconclusive -> ApiResult.Failure(
-                        uploadFailure(
-                            UploadStage.VERIFY_FILE,
-                            host,
-                            absolutePath,
-                            status,
-                            null,
-                            sessionApiKey,
-                            "verification could not confirm the file size",
-                        ),
-                    )
-                }
-            }
-        } catch (io: IOException) {
-            ApiResult.Failure(verificationNetworkFailure(host, absolutePath, sessionApiKey, io))
-        }
-    }
-
-    private fun headCheck(
-        host: String,
-        sessionApiKey: String,
-        downloadUrl: okhttp3.HttpUrl,
-        absolutePath: String,
-        expectedSize: Long,
-    ): VerificationCheck {
-        val request = Request.Builder()
-            .url(downloadUrl)
-            .header(SESSION_HEADER, sessionApiKey)
-            .header("Accept", "application/octet-stream")
-            .head()
-            .build()
-        return try {
-            executeVerification(request).use { response ->
-                val status = response.code
-                when {
-                    status in 200..299 -> {
-                        val length = response.header("Content-Length")?.toLongOrNull()
-                            ?: response.body.contentLength()
-                        when {
-                            length == expectedSize -> VerificationCheck.Verified
-                            length > 0 -> VerificationCheck.Failed(
-                                uploadFailure(
-                                    UploadStage.VERIFY_FILE,
-                                    host,
-                                    absolutePath,
-                                    status,
-                                    "content-length=$length",
-                                    sessionApiKey,
-                                    "HEAD reported $length bytes, expected $expectedSize",
-                                ),
-                            )
-                            else -> VerificationCheck.Inconclusive
-                        }
-                    }
-                    status == 405 || status == 501 -> VerificationCheck.Inconclusive
-                    else -> VerificationCheck.Failed(
-                        uploadFailure(
-                            UploadStage.VERIFY_FILE,
-                            host,
-                            absolutePath,
-                            status,
-                            response.body.string(),
-                            sessionApiKey,
-                            "HEAD verification failed",
-                        ),
-                    )
-                }
-            }
-        } catch (io: IOException) {
-            VerificationCheck.Failed(verificationNetworkFailure(host, absolutePath, sessionApiKey, io))
-        }
-    }
-
-    private fun rangeCheck(
-        host: String,
-        sessionApiKey: String,
-        downloadUrl: okhttp3.HttpUrl,
-        absolutePath: String,
-        expectedSize: Long,
-    ): VerificationCheck {
         val request = Request.Builder()
             .url(downloadUrl)
             .header(SESSION_HEADER, sessionApiKey)
@@ -312,103 +236,48 @@ class OkHttpAgentServerApi(
             .header("Range", "bytes=0-0")
             .get()
             .build()
-        return try {
-            executeVerification(request).use { response ->
-                val status = response.code
+        val response = try {
+            executeAsync(request)
+        } catch (io: IOException) {
+            return ApiResult.Failure(verificationNetworkFailure(host, absolutePath, sessionApiKey, io))
+        }
+        val status = response.code
+        return when {
+            status == 206 -> {
+                val contentRange = response.headers["Content-Range"].orEmpty()
+                val total = CONTENT_RANGE_TOTAL.find(contentRange)
+                    ?.groupValues?.getOrNull(1)?.toLongOrNull()
                 when {
-                    status == 206 -> {
-                        val total = CONTENT_RANGE_TOTAL.find(response.header("Content-Range").orEmpty())
-                            ?.groupValues?.getOrNull(1)?.toLongOrNull()
-                        when {
-                            total == null -> VerificationCheck.Inconclusive
-                            total == expectedSize -> VerificationCheck.Verified
-                            else -> VerificationCheck.Failed(
-                                uploadFailure(
-                                    UploadStage.VERIFY_FILE,
-                                    host,
-                                    absolutePath,
-                                    status,
-                                    "content-range=${response.header("Content-Range")}",
-                                    sessionApiKey,
-                                    "range reported $total bytes, expected $expectedSize",
-                                ),
-                            )
-                        }
-                    }
-                    status in 200..299 -> fullResponseCheck(
-                        response = response,
-                        host = host,
-                        sessionApiKey = sessionApiKey,
-                        absolutePath = absolutePath,
-                        expectedSize = expectedSize,
-                    )
-                    status == 405 || status == 501 -> VerificationCheck.Inconclusive
-                    else -> VerificationCheck.Failed(
+                    total == expectedSize -> ApiResult.Success(UploadOutcome(verified = true))
+                    total == null -> ApiResult.Success(UploadOutcome(verified = false))
+                    else -> ApiResult.Failure(
                         uploadFailure(
                             UploadStage.VERIFY_FILE,
                             host,
                             absolutePath,
                             status,
-                            response.body.string(),
+                            "content-range=$contentRange",
                             sessionApiKey,
-                            "range verification failed",
+                            "range reported $total bytes, expected $expectedSize",
                         ),
                     )
                 }
             }
-        } catch (io: IOException) {
-            VerificationCheck.Failed(verificationNetworkFailure(host, absolutePath, sessionApiKey, io))
-        }
-    }
 
-    private fun fullResponseCheck(
-        response: okhttp3.Response,
-        host: String,
-        sessionApiKey: String,
-        absolutePath: String,
-        expectedSize: Long,
-    ): VerificationCheck {
-        val status = response.code
-        val declared = response.body.contentLength()
-        if (declared >= 0) {
-            return if (declared == expectedSize) {
-                VerificationCheck.Verified
-            } else {
-                VerificationCheck.Failed(
-                    uploadFailure(
-                        UploadStage.VERIFY_FILE,
-                        host,
-                        absolutePath,
-                        status,
-                        "content-length=$declared",
-                        sessionApiKey,
-                        "downloaded size $declared does not match expected $expectedSize",
-                    ),
-                )
-            }
-        }
-        val read = countBytes(response.body.byteStream(), expectedSize)
-        return if (read == expectedSize) {
-            VerificationCheck.Verified
-        } else {
-            VerificationCheck.Failed(
+            status in 200..299 -> ApiResult.Success(UploadOutcome(verified = false))
+            status == 405 || status == 501 -> ApiResult.Success(UploadOutcome(verified = false))
+            else -> ApiResult.Failure(
                 uploadFailure(
                     UploadStage.VERIFY_FILE,
                     host,
                     absolutePath,
                     status,
-                    "read=$read",
+                    response.body,
                     sessionApiKey,
-                    "downloaded size $read does not match expected $expectedSize",
+                    "range verification failed",
                 ),
             )
         }
-    }
-
-    private fun executeVerification(request: Request): okhttp3.Response {
-        val call = httpClient.newCall(request)
-        call.timeout().timeout(VERIFICATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        return call.execute()
     }
 
     private fun verificationNetworkFailure(
@@ -451,31 +320,16 @@ class OkHttpAgentServerApi(
         )
     }
 
-    private fun countBytes(stream: java.io.InputStream, expectedSize: Long): Long {
-        val buffer = ByteArray(COUNT_BUFFER_SIZE)
-        var total = 0L
-        stream.use { input ->
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                total += read
-                if (total > expectedSize) return total
-            }
-        }
-        return total
-    }
-
     private suspend fun <T> execute(request: Request, decode: (String) -> T): ApiResult<T> =
         withContext(Dispatchers.IO) {
             try {
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return@withContext ApiResult.Failure(
-                            apiErrorForStatus(response.code, response.header("Retry-After")?.trim()?.toLongOrNull()),
-                        )
-                    }
-                    ApiResult.Success(decode(response.body.string()))
+                val response = executeAsync(request)
+                if (response.code !in 200..299) {
+                    return@withContext ApiResult.Failure(
+                        apiErrorForStatus(response.code, response.headers["Retry-After"]?.trim()?.toLongOrNull()),
+                    )
                 }
+                ApiResult.Success(decode(response.body))
             } catch (io: IOException) {
                 ApiResult.Failure(ApiError.Network(io))
             } catch (serialization: SerializationException) {
@@ -483,11 +337,37 @@ class OkHttpAgentServerApi(
             }
         }
 
+    private suspend fun executeAsync(request: Request): HttpResponseData =
+        suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    try {
+                        response.use {
+                            val data = HttpResponseData(
+                                code = it.code,
+                                headers = it.headers,
+                                body = it.body.string(),
+                            )
+                            if (continuation.isActive) continuation.resume(data)
+                        }
+                    } catch (io: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(io)
+                    }
+                }
+            })
+        }
+
     companion object {
         const val SESSION_HEADER = "X-Session-API-Key"
         private const val MAX_DIAGNOSTIC_BODY_CHARS = 512
-        private const val COUNT_BUFFER_SIZE = 8 * 1024
-        private const val VERIFICATION_TIMEOUT_SECONDS = 60L
+        private const val UPLOAD_TIMEOUT_MILLIS = 120_000L
+        private const val VERIFY_TIMEOUT_MILLIS = 20_000L
 
         /** Uploads can be up to 25 MiB, so use a longer call timeout than the JSON API client. */
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
@@ -504,6 +384,7 @@ private class StreamingRequestBody(
     private val contentType: okhttp3.MediaType?,
     private val length: Long,
     private val openStream: () -> java.io.InputStream,
+    private val onProgress: (Long) -> Unit,
 ) : RequestBody() {
 
     override fun contentType() = contentType
@@ -511,13 +392,58 @@ private class StreamingRequestBody(
     override fun contentLength() = length
 
     override fun writeTo(sink: BufferedSink) {
+        val reporter = ProgressReporter(length, onProgress)
+        val buffer = ByteArray(PROGRESS_BUFFER_BYTES)
+        var sent = 0L
         openStream().use { input ->
             BoundedInputStream(input, length).use { bounded ->
-                sink.writeAll(bounded.source())
+                while (true) {
+                    val read = bounded.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    sink.write(buffer, 0, read)
+                    sent += read
+                    reporter.report(sent)
+                }
             }
         }
+        reporter.finish()
+    }
+
+    private companion object {
+        const val PROGRESS_BUFFER_BYTES = 8 * 1024
     }
 }
+
+/** Throttles byte progress to at most four callbacks per second, plus one zero and one final. */
+private class ProgressReporter(
+    private val total: Long,
+    private val onProgress: (Long) -> Unit,
+) {
+    private var lastReportNanos = 0L
+
+    fun report(sent: Long) {
+        val now = System.nanoTime()
+        if (lastReportNanos == 0L || now - lastReportNanos >= REPORT_INTERVAL_NANOS) {
+            lastReportNanos = now
+            onProgress(sent)
+        }
+    }
+
+    fun finish() {
+        onProgress(total)
+    }
+
+    private companion object {
+        const val REPORT_INTERVAL_NANOS = 250_000_000L
+    }
+}
+
+private data class HttpResponseData(
+    val code: Int,
+    val headers: okhttp3.Headers,
+    val body: String,
+)
 
 @Serializable
 private data class AgentConversationInfo(val workspace: AgentWorkspace? = null)
@@ -530,11 +456,5 @@ private data class FileUploadResult(
     val success: Boolean? = null,
     @SerialName("file_size") val fileSize: Long? = null,
 )
-
-private sealed interface VerificationCheck {
-    data object Verified : VerificationCheck
-    data object Inconclusive : VerificationCheck
-    data class Failed(val error: ApiError.UploadFailed) : VerificationCheck
-}
 
 private val CONTENT_RANGE_TOTAL = Regex("""bytes\s+\d+-\d+/(\d+)""")

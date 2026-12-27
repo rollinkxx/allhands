@@ -1,9 +1,14 @@
 package com.rollinkxx.allhands.ui.conversation
 
+import androidx.lifecycle.SavedStateHandle
 import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.LocalFailure
+import com.rollinkxx.allhands.data.api.model.ConversationEvent
 import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.data.upload.UploadOutcome
+import com.rollinkxx.allhands.data.upload.UploadPhase
+import com.rollinkxx.allhands.data.upload.UploadProgress
 import com.rollinkxx.allhands.data.upload.UploadRejection
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.testing.FakeConversationFilesRepository
@@ -11,6 +16,9 @@ import com.rollinkxx.allhands.testing.FakeConversationRepository
 import com.rollinkxx.allhands.testing.MainDispatcherRule
 import com.rollinkxx.allhands.testing.messageEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -203,6 +211,135 @@ class ConversationDetailViewModelTest {
         assertTrue(filesRepository.uploadCalls.isEmpty())
         assertEquals("That file is empty.", viewModel.uiState.value.uploadErrorMessage)
     }
+
+    @Test
+    fun `unverified upload keeps the unverified state and reports the announcement failure`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            filesRepository.uploadHandler = { _, _ -> ApiResult.Success(UploadOutcome(verified = false)) }
+            val repository = FakeConversationRepository().apply {
+                sendHandler = { _, _ -> ApiResult.Failure(ApiError.Server(503)) }
+            }
+            val viewModel = ConversationDetailViewModel("conv_1", repository, filesRepository)
+
+            viewModel.uploadFile(UploadSource.fromBytes("report.txt", "hello".toByteArray()))
+            advanceUntilIdle()
+
+            val attachment = viewModel.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.UPLOADED_UNVERIFIED, attachment.state)
+            assertTrue(attachment.failureMessage!!.contains("agent failed"))
+            assertTrue(viewModel.uiState.value.uploadMessage!!.contains("not verified"))
+            assertTrue(viewModel.uiState.value.uploadErrorMessage!!.contains("agent failed"))
+            assertTrue(!viewModel.uiState.value.isUploading)
+        }
+
+    @Test
+    fun `cancelUpload cancels the job and leaves an explicit cancelled row`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            filesRepository.uploadHandler = { _, _ ->
+                delay(10_000)
+                ApiResult.Success(UploadOutcome(verified = true))
+            }
+            val viewModel = ConversationDetailViewModel("conv_1", FakeConversationRepository(), filesRepository)
+
+            viewModel.uploadFile(UploadSource.fromBytes("report.txt", "hello".toByteArray()))
+            runCurrent()
+            assertEquals(EntryState.UPLOADING, viewModel.uiState.value.entries.single().state)
+
+            viewModel.cancelUpload()
+            runCurrent()
+
+            val attachment = viewModel.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.CANCELLED, attachment.state)
+            assertEquals("Upload cancelled.", viewModel.uiState.value.uploadErrorMessage)
+            assertTrue(!viewModel.uiState.value.isUploading)
+            assertNull(viewModel.uiState.value.uploadPhase)
+        }
+
+    @Test
+    fun `upload byte progress is exposed as a fraction`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            filesRepository.progressDuringUpload = { report ->
+                report(UploadProgress(UploadPhase.UPLOADING, bytesSent = 50, totalBytes = 100))
+            }
+            filesRepository.uploadHandler = { _, _ ->
+                delay(10_000)
+                ApiResult.Success(UploadOutcome(verified = true))
+            }
+            val viewModel = ConversationDetailViewModel("conv_1", FakeConversationRepository(), filesRepository)
+
+            viewModel.uploadFile(UploadSource.fromBytes("report.txt", "hello".toByteArray()))
+            runCurrent()
+
+            assertEquals(UploadPhase.UPLOADING, viewModel.uiState.value.uploadPhase)
+            assertEquals(0.5f, viewModel.uiState.value.uploadFraction!!, 0.001f)
+            viewModel.cancelUpload()
+        }
+
+    @Test
+    fun `pending attachment survives process death as a pick-again row`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val savedState = SavedStateHandle()
+            filesRepository.uploadHandler = { _, _ ->
+                delay(10_000)
+                ApiResult.Success(UploadOutcome(verified = true))
+            }
+            val first = ConversationDetailViewModel(
+                conversationId = "conv_1",
+                repository = FakeConversationRepository(),
+                filesRepository = filesRepository,
+                savedStateHandle = savedState,
+            )
+            first.uploadFile(UploadSource.fromBytes("report.txt", "hello".toByteArray()))
+            runCurrent()
+            first.cancelUpload()
+            runCurrent()
+
+            val restored = ConversationDetailViewModel(
+                conversationId = "conv_1",
+                repository = FakeConversationRepository(),
+                filesRepository = filesRepository,
+                savedStateHandle = savedState,
+            )
+
+            val attachment = restored.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.CANCELLED, attachment.state)
+            assertEquals("report.txt", attachment.attachment?.fileName)
+            assertEquals("uploads/report.txt", attachment.attachment?.relativePath)
+            assertEquals(false, attachment.attachment?.sourceAvailable)
+            assertTrue(attachment.failureMessage!!.contains("Pick the file again"))
+        }
+
+    @Test
+    fun `huge agent state event never reaches the rendered timeline`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val state = ConversationEvent(
+                id = "state-agent",
+                key = "agent",
+                kind = "ConversationStateUpdateEvent",
+                timestamp = "2026-12-26T10:00:00Z",
+                value = JsonObject(mapOf("skills" to JsonPrimitive("x".repeat(1_348_646)))),
+            )
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("m1", "user", "hello", "2026-12-26T10:00:01Z"),
+                                state,
+                            ),
+                        ),
+                    )
+                }
+            }
+            val viewModel = ConversationDetailViewModel("conv_1", repository, filesRepository)
+
+            viewModel.startPolling()
+            runCurrent()
+            viewModel.stopPolling()
+
+            assertEquals(listOf("m1"), viewModel.uiState.value.entries.map { it.id })
+            assertTrue(viewModel.uiState.value.entries.none { it.body?.contains("xxxx") == true })
+        }
 
     @Test
     fun `upload unauthorized marks the session as expired`() = runTest(mainDispatcherRule.dispatcher) {

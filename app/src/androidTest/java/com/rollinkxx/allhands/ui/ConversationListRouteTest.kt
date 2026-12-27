@@ -1,11 +1,13 @@
 package com.rollinkxx.allhands.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rollinkxx.allhands.data.api.ApiError
@@ -61,6 +63,40 @@ class ConversationListRouteTest {
         composeRule.onNodeWithTag(ConversationListTestTags.row("c1")).assertIsDisplayed()
         composeRule.onNodeWithText("Build the Android app").assertIsDisplayed()
         composeRule.onNodeWithText("rollinkxx/allhands @ feat/android-greenfield").assertIsDisplayed()
+    }
+
+    @Test
+    fun refreshKeyReloadsTheListWithoutPullToRefresh() {
+        val repository = FakeConversationRepository().apply {
+            searchResult = ApiResult.Success(
+                AppConversationPage(items = listOf(conversation("c1", "First title"))),
+            )
+        }
+        val refreshKey = mutableIntStateOf(0)
+        composeRule.setContent {
+            AllHandsTheme {
+                ConversationListRoute(
+                    repository = repository,
+                    identity = AuthIdentity(email = "dev@example.com"),
+                    onNewConversation = {},
+                    onOpenConversation = {},
+                    onSignOut = {},
+                    onSessionExpired = {},
+                    searchDebounceMillis = 0,
+                    refreshKey = refreshKey.value,
+                )
+            }
+        }
+        composeRule.waitForTag(ConversationListTestTags.row("c1"))
+
+        repository.searchResult = ApiResult.Success(
+            AppConversationPage(items = listOf(conversation("c1", "Updated title"))),
+        )
+        composeRule.runOnUiThread { refreshKey.intValue++ }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Updated title").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Updated title").assertIsDisplayed()
     }
 
     @Test

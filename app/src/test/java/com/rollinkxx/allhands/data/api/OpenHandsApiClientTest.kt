@@ -121,6 +121,20 @@ class OpenHandsApiClientTest {
     }
 
     @Test
+    fun `searchAppConversations sends the updated activity filter`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"items":[]}"""))
+
+        api().searchAppConversations(
+            limit = 100,
+            updatedAfter = "2026-11-27T04:11:00Z",
+        )
+
+        val request = server.takeRequest()
+        assertEquals("100", request.url.queryParameter("limit"))
+        assertEquals("2026-11-27T04:11:00Z", request.url.queryParameter("updated_at__gte"))
+    }
+
+    @Test
     fun `sendMessage posts the documented text body`() = runTest {
         server.enqueue(MockResponse(code = 200, body = """{"success":true,"sandbox_status":"RUNNING"}"""))
 

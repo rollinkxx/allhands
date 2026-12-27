@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -110,12 +111,15 @@ import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.upload.SafUploadResult
 import com.rollinkxx.allhands.data.upload.SafUploadSource
+import com.rollinkxx.allhands.data.upload.UploadPhase
+import com.rollinkxx.allhands.ui.AppBackHandler
 import com.rollinkxx.allhands.ui.components.ActivityDot
 import com.rollinkxx.allhands.ui.components.RepositoryAvatar
 import com.rollinkxx.allhands.ui.components.StatusChip
 import com.rollinkxx.allhands.ui.components.StatusTones
 import com.rollinkxx.allhands.ui.format.ChatTextLimits
 import com.rollinkxx.allhands.ui.format.RelativeTime
+import com.rollinkxx.allhands.ui.format.formatFileSize
 import com.rollinkxx.allhands.ui.format.hardCut
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
 import com.rollinkxx.allhands.ui.theme.LocalAnimationsEnabled
@@ -142,6 +146,8 @@ object ConversationDetailTestTags {
     const val UploadStatus = "conversation_detail_upload_status"
     const val UploadError = "conversation_detail_upload_error"
     const val Uploading = "conversation_detail_uploading"
+    const val UploadProgress = "conversation_detail_upload_progress"
+    const val UploadCancel = "conversation_detail_upload_cancel"
     const val EventList = "conversation_detail_events"
     const val BottomSentinel = "conversation_detail_bottom_sentinel"
     const val Activity = "conversation_detail_activity"
@@ -162,6 +168,9 @@ object ConversationDetailTestTags {
     fun retrySend(id: String): String = "conversation_detail_retry_send_$id"
     fun retryUpload(id: String): String = "conversation_detail_retry_upload_$id"
     fun attachmentName(id: String): String = "conversation_detail_attachment_$id"
+    fun attachmentPath(id: String): String = "conversation_detail_attachment_path_$id"
+    fun attachmentSize(id: String): String = "conversation_detail_attachment_size_$id"
+    fun attachmentIcon(id: String): String = "conversation_detail_attachment_icon_$id"
     fun toolGroupToggle(groupId: String): String = "conversation_detail_tool_group_$groupId"
     fun toolToggle(entryId: String): String = "conversation_detail_tool_$entryId"
     fun entryBody(id: String): String = "conversation_detail_body_$id"
@@ -209,6 +218,8 @@ fun ConversationDetailRoute(
     onBack: () -> Unit,
     onSessionExpired: () -> Unit,
     modifier: Modifier = Modifier,
+    overlayOpen: Boolean = false,
+    onCloseOverlay: () -> Unit = {},
     pollIntervalMillis: Long = ConversationDetailViewModel.DEFAULT_POLL_INTERVAL_MILLIS,
     viewModel: ConversationDetailViewModel = viewModel(
         key = "detail-$conversationId",
@@ -219,6 +230,7 @@ fun ConversationDetailRoute(
                     repository = repository,
                     filesRepository = filesRepository,
                     pollIntervalMillis = pollIntervalMillis,
+                    savedStateHandle = createSavedStateHandle(),
                 )
             }
         },
@@ -238,6 +250,12 @@ fun ConversationDetailRoute(
             }
         }
     }
+
+    AppBackHandler(
+        overlayOpen = overlayOpen,
+        onCloseOverlay = onCloseOverlay,
+        onNavigateBack = onBack,
+    )
 
     // Poll only while the screen is started; this stops when the app goes to the background.
     LaunchedEffect(lifecycleOwner, viewModel) {
@@ -260,6 +278,7 @@ fun ConversationDetailRoute(
         onRetry = viewModel::retry,
         onBack = onBack,
         onAttachFile = { filePicker.launch(arrayOf("*/*")) },
+        onCancelUpload = viewModel::cancelUpload,
         onLoadEarlier = viewModel::loadEarlier,
         onToggleToolGroup = viewModel::toggleToolGroup,
         onToggleTool = viewModel::toggleTool,
@@ -279,6 +298,7 @@ fun ConversationDetailScreen(
     onRetry: () -> Unit,
     onBack: () -> Unit,
     onAttachFile: () -> Unit,
+    onCancelUpload: () -> Unit = {},
     onLoadEarlier: () -> Unit = {},
     onToggleToolGroup: (String) -> Unit = {},
     onToggleTool: (String) -> Unit = {},
@@ -447,11 +467,14 @@ fun ConversationDetailScreen(
                 onDraftChange = { draftState.value = it },
                 isSending = state.isSending,
                 isUploading = state.isUploading,
+                uploadPhase = state.uploadPhase,
+                uploadFraction = state.uploadFraction,
                 uploadMessage = state.uploadMessage,
                 uploadErrorMessage = state.uploadErrorMessage,
                 sendErrorMessage = state.sendErrorMessage,
                 truncationWarning = state.truncationWarning,
                 onAttachFile = onAttachFile,
+                onCancelUpload = onCancelUpload,
                 onSend = {
                     // Read the state object, not a captured snapshot, at click time.
                     val text = draftState.value.text
@@ -529,6 +552,8 @@ fun ConversationDetailScreen(
                             ChatRowItem(
                                 row = row,
                                 animateEntryId = state.animateEntryId,
+                                uploadEntryId = state.uploadEntryId,
+                                uploadFraction = state.uploadFraction,
                                 onCopy = copyText,
                                 onToggleToolGroup = onToggleToolGroup,
                                 onToggleTool = onToggleTool,
@@ -623,6 +648,8 @@ fun ConversationDetailScreen(
 private fun ChatRowItem(
     row: ChatRow,
     animateEntryId: String?,
+    uploadEntryId: String?,
+    uploadFraction: Float?,
     onCopy: (String) -> Unit,
     onToggleToolGroup: (String) -> Unit,
     onToggleTool: (String) -> Unit,
@@ -634,7 +661,11 @@ private fun ChatRowItem(
         is ChatRow.Message -> MessageRow(row, row.entry.id == animateEntryId, onCopy, onRetrySend)
         is ChatRow.ToolGroup -> ToolGroupRow(row, onToggleToolGroup)
         is ChatRow.Tool -> ToolRow(row, onToggleTool)
-        is ChatRow.Attachment -> AttachmentRow(row, onRetryUpload)
+        is ChatRow.Attachment -> AttachmentRow(
+            row = row,
+            onRetry = onRetryUpload,
+            fraction = if (row.entry.id == uploadEntryId) uploadFraction else null,
+        )
         is ChatRow.Meta -> MetaRow(row)
     }
 }
@@ -963,10 +994,15 @@ private fun ToolLine(
 }
 
 @Composable
-private fun AttachmentRow(row: ChatRow.Attachment, onRetry: (String) -> Unit) {
+private fun AttachmentRow(
+    row: ChatRow.Attachment,
+    onRetry: (String) -> Unit,
+    fraction: Float?,
+) {
     val colors = MaterialTheme.allHandsColors
     val entry = row.entry
     val attachment = entry.attachment
+    val iconDescription = stringResource(R.string.chat_attachment_icon_description)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -975,63 +1011,146 @@ private fun AttachmentRow(row: ChatRow.Attachment, onRetry: (String) -> Unit) {
             .background(colors.assistantCard)
             .testTag(ConversationDetailTestTags.entry(entry.id))
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(
-            text = stringResource(R.string.chat_attachment_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textSecondary,
-        )
-        Text(
-            text = attachment?.fileName ?: entry.label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag(ConversationDetailTestTags.attachmentName(entry.id)),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "\uD83D\uDCCE",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier
+                    .semantics { contentDescription = iconDescription }
+                    .testTag(ConversationDetailTestTags.attachmentIcon(entry.id)),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = attachment?.fileName ?: entry.label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(ConversationDetailTestTags.attachmentName(entry.id)),
+            )
+        }
+        attachment?.let {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = formatFileSize(it.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    modifier = Modifier.testTag(ConversationDetailTestTags.attachmentSize(entry.id)),
+                )
+                it.relativePath?.let { path ->
+                    Text(
+                        text = path,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag(ConversationDetailTestTags.attachmentPath(entry.id)),
+                    )
+                }
+            }
+        }
         when (entry.state) {
             EntryState.UPLOADING -> Row(verticalAlignment = Alignment.CenterVertically) {
                 ActivityDot(working = true, size = 6)
                 Spacer(Modifier.width(6.dp))
+                val percent = fraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
                 Text(
-                    text = stringResource(R.string.chat_attachment_uploading),
+                    text = percent?.let {
+                        stringResource(R.string.chat_attachment_uploading_progress, it)
+                    } ?: stringResource(R.string.chat_attachment_uploading),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textSecondary,
                     modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
                 )
             }
 
-            EntryState.FAILED -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entry.failureMessage ?: stringResource(R.string.chat_attachment_failed),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
+            EntryState.CANCELLED -> AttachmentStatusWithRetry(
+                label = stringResource(R.string.chat_attachment_cancelled),
+                failure = entry.failureMessage,
+                entryId = entry.id,
+                canRetry = attachment?.sourceAvailable != false,
+                onRetry = onRetry,
+            )
+
+            EntryState.FAILED -> AttachmentStatusWithRetry(
+                label = stringResource(R.string.chat_attachment_failed),
+                failure = entry.failureMessage,
+                entryId = entry.id,
+                canRetry = attachment?.sourceAvailable != false,
+                onRetry = onRetry,
+            )
+
+            EntryState.UPLOADED -> if (entry.failureMessage != null) {
+                AttachmentStatusWithRetry(
+                    label = stringResource(R.string.chat_attachment_uploaded),
+                    failure = entry.failureMessage,
+                    entryId = entry.id,
+                    canRetry = attachment?.sourceAvailable != false,
+                    onRetry = onRetry,
                 )
-                TextButton(
-                    onClick = { onRetry(entry.id) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ConversationDetailTestTags.retryUpload(entry.id)),
-                ) {
-                    Text(stringResource(R.string.chat_try_again))
-                }
+            } else {
+                AttachmentStatusText(
+                    text = stringResource(R.string.chat_attachment_uploaded),
+                    entryId = entry.id,
+                )
             }
 
-            EntryState.UPLOADED -> Text(
-                text = stringResource(R.string.chat_attachment_uploaded),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-                modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
+            EntryState.UPLOADED_UNVERIFIED -> AttachmentStatusWithRetry(
+                label = stringResource(R.string.chat_attachment_unverified),
+                failure = entry.failureMessage,
+                entryId = entry.id,
+                canRetry = attachment?.sourceAvailable != false,
+                onRetry = onRetry,
             )
 
-            else -> Text(
+            else -> AttachmentStatusText(
                 text = stringResource(R.string.chat_attachment_sent),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary,
-                modifier = Modifier.testTag(ConversationDetailTestTags.status(entry.id)),
+                entryId = entry.id,
             )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentStatusText(text: String, entryId: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.allHandsColors.textSecondary,
+        modifier = Modifier.testTag(ConversationDetailTestTags.status(entryId)),
+    )
+}
+
+@Composable
+private fun AttachmentStatusWithRetry(
+    label: String,
+    failure: String?,
+    entryId: String,
+    canRetry: Boolean,
+    onRetry: (String) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = failure ?: label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier
+                .weight(1f)
+                .testTag(ConversationDetailTestTags.status(entryId)),
+        )
+        if (canRetry) {
+            TextButton(
+                onClick = { onRetry(entryId) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ConversationDetailTestTags.retryUpload(entryId)),
+            ) {
+                Text(stringResource(R.string.chat_try_again))
+            }
         }
     }
 }
@@ -1136,11 +1255,14 @@ private fun InputBar(
     onDraftChange: (TextFieldValue) -> Unit,
     isSending: Boolean,
     isUploading: Boolean,
+    uploadPhase: UploadPhase?,
+    uploadFraction: Float?,
     uploadMessage: String?,
     uploadErrorMessage: String?,
     sendErrorMessage: String?,
     truncationWarning: String?,
     onAttachFile: () -> Unit,
+    onCancelUpload: () -> Unit,
     onSend: () -> Unit,
     inputFocus: FocusRequester,
 ) {
@@ -1195,11 +1317,28 @@ private fun InputBar(
                         modifier = Modifier.testTag(ConversationDetailTestTags.Uploading),
                     )
                     Spacer(Modifier.width(6.dp))
+                    val phaseLabel = when (uploadPhase) {
+                        UploadPhase.RESOLVING -> stringResource(R.string.chat_upload_phase_resolving)
+                        UploadPhase.WORKSPACE -> stringResource(R.string.chat_upload_phase_workspace)
+                        UploadPhase.UPLOADING -> stringResource(R.string.chat_upload_phase_uploading)
+                        UploadPhase.VERIFYING -> stringResource(R.string.chat_upload_phase_verifying)
+                        null -> stringResource(R.string.conversation_uploading)
+                    }
+                    val percent = uploadFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
                     Text(
-                        text = stringResource(R.string.conversation_uploading),
+                        text = percent?.let { "$phaseLabel $it%" } ?: phaseLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textSecondary,
+                        modifier = Modifier.testTag(ConversationDetailTestTags.UploadProgress),
                     )
+                    TextButton(
+                        onClick = onCancelUpload,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ConversationDetailTestTags.UploadCancel),
+                    ) {
+                        Text(stringResource(R.string.chat_upload_cancel))
+                    }
                 }
             }
             uploadMessage?.let {
