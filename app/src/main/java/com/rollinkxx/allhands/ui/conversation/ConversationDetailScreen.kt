@@ -22,6 +22,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -80,6 +82,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -527,9 +530,15 @@ fun ConversationDetailScreen(
         },
     ) { padding ->
         val colors = MaterialTheme.allHandsColors
+        val layoutDirection = LocalLayoutDirection.current
         Box(
             modifier = Modifier
-                .padding(padding)
+                .padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                    bottom = 0.dp,
+                )
                 .fillMaxSize(),
         ) {
             when {
@@ -579,7 +588,12 @@ fun ConversationDetailScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag(ConversationDetailTestTags.EventList),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            top = 12.dp,
+                            end = 12.dp,
+                            bottom = 12.dp + padding.calculateBottomPadding(),
+                        ),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         if (leadingItemCount > 0) {
@@ -603,7 +617,11 @@ fun ConversationDetailScreen(
                                 onRetrySend = onRetrySend,
                                 onRetryUpload = onRetryUpload,
                                 onLoadThumbnail = onLoadThumbnail,
-                                onOpenImage = { previewImage = it },
+                                onOpenImage = { bitmap, attachment ->
+                                    if (attachment != null) {
+                                        previewImage = ImagePreviewRequest(bitmap, attachment, onLoadThumbnail)
+                                    }
+                                },
                             )
                         }
                         item(key = "bottom_spacer") {
