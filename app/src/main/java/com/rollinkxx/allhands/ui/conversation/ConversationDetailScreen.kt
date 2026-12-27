@@ -352,7 +352,7 @@ fun ConversationDetailScreen(
     val scope = rememberCoroutineScope()
     val inputFocus = remember { FocusRequester() }
     var inputFocused by remember { mutableStateOf(false) }
-    var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var previewImage by remember { mutableStateOf<ImagePreviewRequest?>(null) }
     val copiedLabel = stringResource(R.string.chat_copied)
     val working = state.activity == AgentActivity.Working
     val activityLabel = stringResource(
@@ -629,7 +629,8 @@ fun ConversationDetailScreen(
                         visible = !atBottom,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(16.dp),
+                            .padding(16.dp)
+                            .padding(bottom = padding.calculateBottomPadding()),
                         enter = fadeIn(tween(MotionSpecs.fabEnter.duration(animationsEnabled))) +
                             scaleIn(
                                 animationSpec = MotionSpecs.fabEnterSpring(),
@@ -687,8 +688,8 @@ fun ConversationDetailScreen(
             }
         }
     }
-    previewImage?.let { bitmap ->
-        ImagePreviewDialog(bitmap = bitmap, onDismiss = { previewImage = null })
+    previewImage?.let { request ->
+        ImagePreviewDialog(request = request, onDismiss = { previewImage = null })
     }
 }
 
@@ -705,7 +706,7 @@ private fun ChatRowItem(
     onRetrySend: (String) -> Unit,
     onRetryUpload: (String) -> Unit,
     onLoadThumbnail: suspend (String) -> ByteArray?,
-    onOpenImage: (ImageBitmap) -> Unit,
+    onOpenImage: (ImageBitmap, AttachmentInfo?) -> Unit,
 ) {
     when (row) {
         is ChatRow.Day -> DayRow(row)
@@ -1222,7 +1223,10 @@ private fun StepStatusChip(status: StepStatus, entryId: String) {
         StepStatus.DONE -> colors.statusIdleBg
         StepStatus.FAILED, StepStatus.REJECTED -> MaterialTheme.colorScheme.errorContainer
         StepStatus.CANCELLED -> colors.statusIdleBg
-        StepStatus.WAITING -> colors.statusIdleBg
+        StepStatus.WAITING,
+        StepStatus.OUTSIDE_WINDOW,
+        StepStatus.RESULT_WITHOUT_STEP,
+        -> colors.statusIdleBg
         StepStatus.RESULT_NOT_FOUND -> MaterialTheme.colorScheme.errorContainer
     }
     Surface(
@@ -1338,7 +1342,7 @@ private fun AttachmentRow(
     onRetry: (String) -> Unit,
     fraction: Float?,
     onLoadThumbnail: suspend (String) -> ByteArray?,
-    onOpenImage: (ImageBitmap) -> Unit,
+    onOpenImage: (ImageBitmap, AttachmentInfo?) -> Unit,
 ) {
     val colors = MaterialTheme.allHandsColors
     val entry = row.entry
@@ -1350,7 +1354,7 @@ private fun AttachmentRow(
             attachment = attachment,
             fraction = fraction,
             remoteLoader = onLoadThumbnail,
-            onOpenImage = onOpenImage,
+            onOpenImage = { bitmap, info -> onOpenImage(bitmap, info) },
             onRetry = { onRetry(entry.id) },
         )
         return
@@ -1369,7 +1373,7 @@ private fun AttachmentRow(
             AttachmentThumbnail(
                 attachment = attachment,
                 remoteLoader = onLoadThumbnail,
-                onOpenImage = onOpenImage,
+                onOpenImage = { bitmap -> onOpenImage(bitmap, attachment) },
                 modifier = Modifier
                     .semantics { contentDescription = iconDescription }
                     .testTag(ConversationDetailTestTags.attachmentIcon(entry.id)),
