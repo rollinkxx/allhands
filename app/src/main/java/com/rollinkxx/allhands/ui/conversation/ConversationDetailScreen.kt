@@ -261,6 +261,50 @@ fun ConversationDetailScreen(
     val atBottom by remember { derivedStateOf { !listState.canScrollForward } }
     LaunchedEffect(atBottom) { onAtBottomChanged(atBottom) }
 
+    val leadingItemCount = if (state.hasEarlier || state.earlierErrorMessage != null) 1 else 0
+    val bottomItemIndex = leadingItemCount + state.rows.size
+    var didInitialScroll by rememberSaveable { mutableStateOf(false) }
+
+    // First load opens at the newest row instead of the top of the window.
+    LaunchedEffect(state.rows.isNotEmpty()) {
+        if (!didInitialScroll && state.rows.isNotEmpty()) {
+            listState.scrollToItem(bottomItemIndex)
+            didInitialScroll = true
+        }
+    }
+    LaunchedEffect(state.scrollToBottomRequests) {
+        if (state.scrollToBottomRequests > 0 && state.rows.isNotEmpty()) {
+            listState.animateScrollToItem(bottomItemIndex)
+        }
+    }
+
+    // Older pages are prepended; keep the row the user was reading at the same screen offset.
+    var earlierAnchorKey by remember { mutableStateOf<Any?>(null) }
+    var earlierAnchorOffset by remember { mutableStateOf(0) }
+    val loadEarlierPreservingPosition: () -> Unit = {
+        listState.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info ->
+            earlierAnchorKey = info.key
+            earlierAnchorOffset = listState.firstVisibleItemScrollOffset
+        }
+        onLoadEarlier()
+    }
+    LaunchedEffect(state.rows.size, state.isLoadingEarlier) {
+        val anchorKey = earlierAnchorKey ?: return@LaunchedEffect
+        if (state.isLoadingEarlier) return@LaunchedEffect
+        val anchorIndex = when (anchorKey) {
+            "load_earlier" -> 0
+            "bottom_spacer" -> bottomItemIndex
+            else -> state.rows.indexOfFirst { it.id == anchorKey }
+                .takeIf { it >= 0 }
+                ?.plus(leadingItemCount)
+                ?: -1
+        }
+        if (anchorIndex >= 0) {
+            listState.requestScrollToItem(anchorIndex, earlierAnchorOffset)
+            earlierAnchorKey = null
+        }
+    }
+
     // The composer keeps the text until the server confirms, so a failed send never loses it.
     LaunchedEffect(state.sendSequence, state.lastSendSucceeded) {
         val sent = state.lastSentText
@@ -417,11 +461,11 @@ fun ConversationDetailScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (state.hasEarlier || state.earlierErrorMessage != null) {
+                        if (leadingItemCount > 0) {
                             item(key = "load_earlier") {
                                 LoadEarlierRow(
                                     state = state,
-                                    onLoadEarlier = onLoadEarlier,
+                                    onLoadEarlier = loadEarlierPreservingPosition,
                                 )
                             }
                         }
@@ -456,7 +500,7 @@ fun ConversationDetailScreen(
                             onClick = {
                                 onNewMessagesSeen()
                                 scope.launch {
-                                    listState.requestScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                                    listState.animateScrollToItem(bottomItemIndex)
                                 }
                             },
                             shape = RoundedCornerShape(24.dp),

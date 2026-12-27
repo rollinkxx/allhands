@@ -46,6 +46,7 @@ data class ConversationDetailUiState(
     val isLoadingEarlier: Boolean = false,
     val earlierErrorMessage: String? = null,
     val newMessageCount: Int = 0,
+    val scrollToBottomRequests: Int = 0,
     val expandedGroupIds: Set<String> = emptySet(),
     val expandedToolIds: Set<String> = emptySet(),
     val animateEntryId: String? = null,
@@ -178,6 +179,7 @@ class ConversationDetailViewModel(
                 lastSentText = trimmed,
                 lastSendSucceeded = false,
                 truncationWarning = null,
+                scrollToBottomRequests = it.scrollToBottomRequests + if (atBottom) 1 else 0,
             )
         }
         publish()
@@ -233,7 +235,14 @@ class ConversationDetailViewModel(
         val entryId = "local-upload-${localId++}"
         attachmentSources[entryId] = source
         attachments[entryId] = attachmentEntry(entryId, source, EntryState.UPLOADING, null)
-        _uiState.update { it.copy(isUploading = true, uploadMessage = null, uploadErrorMessage = null) }
+        _uiState.update {
+            it.copy(
+                isUploading = true,
+                uploadMessage = null,
+                uploadErrorMessage = null,
+                scrollToBottomRequests = it.scrollToBottomRequests + if (atBottom) 1 else 0,
+            )
+        }
         publish()
         dispatchUpload(entryId)
     }
@@ -317,7 +326,8 @@ class ConversationDetailViewModel(
             when (val result = repository.loadEvents(conversationId, limit = eventsPerPage, pageId = cursor)) {
                 is ApiResult.Success -> {
                     val known = events.map { it.id }.toHashSet()
-                    val fresh = result.value.items.filter { it.id !in known }
+                    // The newest page arrives first, so a cursor page holds older events.
+                    val fresh = result.value.items.asReversed().filter { it.id !in known }
                     if (fresh.isEmpty()) {
                         olderPageId = null
                     } else {
@@ -363,19 +373,23 @@ class ConversationDetailViewModel(
             is ApiResult.Success -> {
                 val known = events.map { it.id }.toHashSet()
                 val previousEventCount = events.size
-                events = mergeConversationEvents(events, result.value.items)
+                // Server pages are newest first; reverse before merging into display order.
+                events = mergeConversationEvents(events, result.value.items.asReversed())
                 if (olderPageId == null && previousEventCount == 0) {
                     olderPageId = result.value.nextPageId
                 }
                 val appended = newMessageEntriesSince(known)
                 lastEventAtMillis = newestEventMillis()
                 val unread = if (atBottom) 0 else appended
+                val followNewest = atBottom && appended > 0 && previousEventCount > 0
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,
                         errorMessage = null,
                         newMessageCount = current.newMessageCount + unread,
                         animateEntryId = if (appended > 0) newestEntryId() else current.animateEntryId,
+                        scrollToBottomRequests = current.scrollToBottomRequests +
+                            if (followNewest) 1 else 0,
                     )
                 }
                 publish()
@@ -457,6 +471,7 @@ class ConversationDetailViewModel(
     private fun publish(isLoadingEarlier: Boolean = _uiState.value.isLoadingEarlier) {
         val serverEntries = events.toChatEntries()
         val all = visibleEntries(serverEntries)
+        // Entries are chronological, so takeLast keeps the newest window; pending rows stay last.
         val visible = all.takeLast(window)
         val expandedGroups = _uiState.value.expandedGroupIds
         val expandedTools = _uiState.value.expandedToolIds

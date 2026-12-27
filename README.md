@@ -85,7 +85,7 @@ instrumented test.
 - `GET /api/v1/app-conversations?ids=<id>[,<id>]`
 - `POST /api/v1/app-conversations` with `initial_message`, `selected_repository`, `selected_branch`, `title`
 - `GET /api/v1/app-conversations/start-tasks?ids=<start_task_id>`
-- `GET /api/v1/conversation/<id>/events/search?limit=N`
+- `GET /api/v1/conversation/<id>/events/search?limit=N&sort_order=TIMESTAMP_DESC` (newest page first; `page_id` reads older pages)
 - `POST /api/v1/app-conversations/<id>/send-message` with `{"content":[{"type":"text","text":"..."}]}`
 
 DTOs use `ignoreUnknownKeys = true` and `explicitNulls = false`. Failures map to the sealed

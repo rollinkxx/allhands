@@ -22,7 +22,7 @@ sandbox, and never store, log, or display the session key.
 | GET | `/api/v1/app-conversations` | Bearer | `ids=<id>[,<id>]`; returns a bare JSON array, entries may be `null` |
 | POST | `/api/v1/app-conversations` | Bearer | Starts an async start task; returns an `AppConversationStartTask` object |
 | GET | `/api/v1/app-conversations/start-tasks` | Bearer | `ids=<start_task_id>`; returns a bare JSON array, entries may be `null` |
-| GET | `/api/v1/conversation/<app_conversation_id>/events/search` | Bearer | `limit`; returns `{items, next_page_id}` |
+| GET | `/api/v1/conversation/<app_conversation_id>/events/search` | Bearer | `limit`, `sort_order=TIMESTAMP_DESC`, `page_id`; returns `{items, next_page_id}`. Pages are newest first; `page_id` goes older |
 | POST | `/api/v1/app-conversations/<app_conversation_id>/send-message` | Bearer | Body `{"content":[{"type":"text","text":"..."}]}`; not idempotent |
 | GET | `{agent_server_url}/api/conversations/<app_conversation_id>` | Session | Returns conversation info, including `workspace.working_dir` |
 | POST | `{agent_server_url}/api/file/upload?path=<absolute path>` | Session | Multipart field `file`; returns `{"success":true,"file_size":N}` |

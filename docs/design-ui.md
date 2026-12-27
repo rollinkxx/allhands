@@ -378,11 +378,12 @@ position is preserved.
 1. Snippet in the list is `owner/name @ branch`, not the last message text. The v1 conversation
    record has no preview field, and fetching the last event per row would add one request per
    row. A preview needs an API field or a batched endpoint; that is a data change, not a UI one.
-2. `load earlier` uses the events page cursor, but the events endpoint is documented with
-   `limit` only. The client sends `page_id` when it has one and guards against non-progress
-   (no new ids means "no earlier events"); the in-memory window still works without server
-   paging. Live behaviour has to be confirmed against the real API before the cursor path is
-   claimed.
+2. `load earlier` uses the events page cursor. The client sends `limit`, `page_id` and
+   `sort_order=TIMESTAMP_DESC`, so the first page is the newest page and each cursor page is
+   older. The view model reverses each page into chronological display order and guards
+   against non-progress (no new ids means "no earlier events"). A live read-only check against
+   conversation `1e1f208d978246e5a41259a5e12b937f` returned the newest event first and the
+   view model placed it at the bottom.
 3. Assistant messages use a card, so the phrase "tanpa bubble" in the earlier draft is replaced
    by the card shape requested in review.
 4. The 300 character cap on the new conversation server error detail is kept, but it now ends
