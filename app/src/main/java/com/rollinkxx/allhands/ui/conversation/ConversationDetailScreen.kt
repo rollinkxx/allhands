@@ -85,6 +85,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -324,6 +325,7 @@ fun ConversationDetailRoute(
         onLoadThumbnail = viewModel::loadAttachmentThumbnail,
         onAtBottomChanged = viewModel::onAtBottomChanged,
         onNewMessagesSeen = viewModel::onNewMessagesSeen,
+        onViewportNotFilled = viewModel::loadMoreForViewport,
         modifier = modifier,
     )
 }
@@ -345,6 +347,7 @@ fun ConversationDetailScreen(
     onLoadThumbnail: suspend (String) -> ByteArray? = { null },
     onAtBottomChanged: (Boolean) -> Unit = {},
     onNewMessagesSeen: () -> Unit = {},
+    onViewportNotFilled: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val draftState = rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -376,6 +379,15 @@ fun ConversationDetailScreen(
         }
     }
     LaunchedEffect(atBottom) { onAtBottomChanged(atBottom) }
+    LaunchedEffect(state.rows.size, state.hasEarlier, state.isLoading, state.isLoadingInitial) {
+        if (state.isLoading || state.isLoadingInitial || !state.hasEarlier || state.rows.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val info = listState.layoutInfo
+        val fillsViewport = info.visibleItemsInfo.isNotEmpty() &&
+            (listState.canScrollForward || listState.canScrollBackward)
+        if (!fillsViewport) onViewportNotFilled()
+    }
 
     val leadingItemCount = if (state.hasEarlier || state.earlierErrorMessage != null) 1 else 0
     val bottomItemIndex = leadingItemCount + state.rows.size
@@ -550,6 +562,14 @@ fun ConversationDetailScreen(
                 )
                 .fillMaxSize(),
         ) {
+            if (state.isLoadingInitial) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .testTag(ConversationDetailTestTags.Loading),
+                )
+            }
             when {
                 state.isLoading && state.rows.isEmpty() -> ChatSkeleton()
 
@@ -793,6 +813,7 @@ private fun MessageRow(
     val animationsEnabled = LocalAnimationsEnabled.current
     val isUser = entry.kind == ChatEntryKind.USER
     val body = entry.body.orEmpty()
+    if (body.isBlank()) return
     val copyMessage = stringResource(R.string.chat_copy)
 
     val content: @Composable () -> Unit = {

@@ -28,7 +28,13 @@ class InitialBackfillTest {
 
     @Test
     fun `initial load walks older pages until a message is found`() = runTest(mainDispatcherRule.dispatcher) {
-        val pages = listOf("events_page1.json", "events_page2.json", "events_page3.json", "events_page4.json")
+        val pages = listOf(
+            "events_page1.json",
+            "events_page2.json",
+            "events_page3.json",
+            "events_page4.json",
+            "events_page5.json",
+        )
         var call = 0
         val repository = FakeConversationRepository().apply {
             eventsHandler = { _, _ ->
@@ -45,11 +51,11 @@ class InitialBackfillTest {
         viewModel.startPolling()
         runCurrent()
 
-        assertEquals(4, repository.eventCalls.size)
+        assertEquals(5, repository.eventCalls.size)
         val messages = viewModel.uiState.value.entries.filter {
             it.kind == ChatEntryKind.USER || it.kind == ChatEntryKind.ASSISTANT
         }
-        assertTrue("expected a message after backfill", messages.isNotEmpty())
+        assertTrue("expected at least three messages after backfill", messages.size >= 3)
         assertTrue(messages.any { !it.body.isNullOrBlank() })
         assertTrue(viewModel.uiState.value.hasEarlier)
 

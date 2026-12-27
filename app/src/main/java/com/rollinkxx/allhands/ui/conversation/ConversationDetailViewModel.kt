@@ -45,6 +45,7 @@ data class ConversationDetailUiState(
     val totalEntries: Int = 0,
     val windowSize: Int = ConversationDetailViewModel.DEFAULT_WINDOW_SIZE,
     val isLoading: Boolean = true,
+    val isLoadingInitial: Boolean = false,
     val errorMessage: String? = null,
     val isSending: Boolean = false,
     val sendErrorMessage: String? = null,
@@ -111,6 +112,7 @@ class ConversationDetailViewModel(
     private val announcedUploadPaths = HashSet<String>()
     private val longestServerText = HashMap<String, KnownServerText>()
     private var olderPageId: String? = null
+    private var initialPagesLoaded = 0
     private var window = windowStep
     private var metadataPolls = 0
     private var localId = 0
@@ -699,16 +701,21 @@ class ConversationDetailViewModel(
     }
 
     private suspend fun refreshEvents(showLoading: Boolean) {
-        if (showLoading) _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        if (showLoading) {
+            _uiState.update {
+                it.copy(isLoading = true, isLoadingInitial = true, errorMessage = null)
+            }
+        }
         refreshMetadataIfDue()
         when (val result = repository.loadEvents(conversationId, limit = eventsPerPage)) {
             is ApiResult.Success -> {
                 val known = events.map { it.id }.toHashSet()
                 val previousEventCount = events.size
                 val incoming = if (previousEventCount == 0) {
-                    val (initial, nextPageId) = loadInitialEvents(result.value)
-                    olderPageId = nextPageId
-                    initial
+                    val initial = loadInitialEvents(result.value)
+                    olderPageId = initial.nextPageId
+                    initialPagesLoaded = initial.pagesLoaded
+                    initial.events
                 } else {
                     if (olderPageId == null) olderPageId = result.value.nextPageId
                     // Server pages are newest first; reverse before merging into display order.
@@ -722,6 +729,7 @@ class ConversationDetailViewModel(
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,
+                        isLoadingInitial = false,
                         errorMessage = null,
                         newMessageCount = current.newMessageCount + unread,
                         animateEntryId = if (appended > 0) newestEntryId() else current.animateEntryId,
@@ -735,6 +743,7 @@ class ConversationDetailViewModel(
             is ApiResult.Failure -> _uiState.update { current ->
                 current.copy(
                     isLoading = false,
+                    isLoadingInitial = false,
                     errorMessage = if (current.entries.isEmpty()) {
                         result.error.toUserMessage()
                     } else {
@@ -747,18 +756,17 @@ class ConversationDetailViewModel(
     }
 
     /**
-     * The newest page can be entirely tool activity. Walk older pages until a message is found,
-     * so a chat screen never opens with only activity bubbles.
+     * The newest page can be entirely tool activity. Walk older pages until three messages are
+     * loaded, five pages are fetched, or the server runs out of pages.
      */
-    private suspend fun loadInitialEvents(
-        first: ConversationEventPage,
-    ): Pair<List<ConversationEvent>, String?> {
+    private suspend fun loadInitialEvents(first: ConversationEventPage): InitialLoadResult {
         var merged = ConversationEventPayloadGate.sanitize(first.items).asReversed()
         var nextPageId = first.nextPageId
         var pages = 1
-        while (merged.none { it.kind == "MessageEvent" } &&
+        var messages = merged.count { it.kind == "MessageEvent" }
+        while (messages < INITIAL_MIN_MESSAGES &&
             nextPageId != null &&
-            pages < INITIAL_BACKFILL_PAGES
+            pages < INITIAL_PAGE_CAP
         ) {
             when (val older = repository.loadEvents(conversationId, limit = eventsPerPage, pageId = nextPageId)) {
                 is ApiResult.Success -> {
@@ -768,13 +776,59 @@ class ConversationDetailViewModel(
                     )
                     nextPageId = older.value.nextPageId
                     pages++
+                    messages = merged.count { it.kind == "MessageEvent" }
                 }
 
                 is ApiResult.Failure -> break
             }
         }
-        return merged to nextPageId
+        return InitialLoadResult(merged, nextPageId, pages)
     }
+
+    /**
+     * The screen calls this when the loaded rows do not fill the viewport. One older page is
+     * fetched per call, with a hard cap of eight pages for the whole initial load.
+     */
+    fun loadMoreForViewport() {
+        val state = _uiState.value
+        if (state.isLoading || state.isLoadingInitial || !state.hasEarlier) return
+        if (initialPagesLoaded >= VIEWPORT_FILL_PAGE_CAP) return
+        val cursor = olderPageId ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingInitial = true) }
+            when (val result = repository.loadEvents(conversationId, limit = eventsPerPage, pageId = cursor)) {
+                is ApiResult.Success -> {
+                    val known = events.map { it.id }.toHashSet()
+                    val fresh = ConversationEventPayloadGate.sanitize(result.value.items)
+                        .asReversed()
+                        .filter { it.id !in known }
+                    initialPagesLoaded++
+                    if (fresh.isEmpty()) {
+                        olderPageId = null
+                    } else {
+                        events = mergeConversationEvents(events, fresh)
+                        olderPageId = result.value.nextPageId
+                    }
+                    _uiState.update { it.copy(isLoadingInitial = false) }
+                    publish()
+                }
+
+                is ApiResult.Failure -> _uiState.update {
+                    it.copy(
+                        isLoadingInitial = false,
+                        earlierErrorMessage = result.error.toUserMessage(),
+                        sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
+                    )
+                }
+            }
+        }
+    }
+
+    private data class InitialLoadResult(
+        val events: List<ConversationEvent>,
+        val nextPageId: String?,
+        val pagesLoaded: Int,
+    )
 
     private fun newMessageEntriesSince(knownIds: Set<String>): Int {
         val announcements = knownAnnouncementTexts()
@@ -973,7 +1027,9 @@ class ConversationDetailViewModel(
         const val MAX_MESSAGE_LENGTH = 20_000
         const val DEFAULT_WINDOW_SIZE = 200
         const val METADATA_POLL_EVERY = 10
-        const val INITIAL_BACKFILL_PAGES = 5
+        const val INITIAL_MIN_MESSAGES = 3
+        const val INITIAL_PAGE_CAP = 5
+        const val VIEWPORT_FILL_PAGE_CAP = 8
 
         /** Short echoes below this length are still shown, but not treated as a truncation match. */
         private const val MIN_TRUNCATION_MATCH = 8
