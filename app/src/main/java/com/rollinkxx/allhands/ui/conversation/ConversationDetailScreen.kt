@@ -804,6 +804,7 @@ private fun MessageRow(
     val animationsEnabled = LocalAnimationsEnabled.current
     val isUser = entry.kind == ChatEntryKind.USER
     val body = entry.body.orEmpty()
+    if (body.isBlank()) return
     val copyMessage = stringResource(R.string.chat_copy)
 
     val content: @Composable () -> Unit = {
