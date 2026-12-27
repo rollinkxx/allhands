@@ -7,8 +7,10 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -104,6 +106,7 @@ class ConversationDetailRouteTest {
 
         composeRule.onNodeWithText("Build the list screen").assertIsDisplayed()
         composeRule.onNodeWithText("On it.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("terminal").onFirst().performClick()
         composeRule.onNodeWithText("ls -la").assertIsDisplayed()
         composeRule.onNodeWithText("README.md").assertIsDisplayed()
         composeRule.onNodeWithText("FutureUnknownEvent").assertIsDisplayed()

@@ -367,7 +367,8 @@ class ConversationDetailChatTest {
             assertTrue("verification failure must not announce", repository.sendCalls.isEmpty())
             val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
             assertEquals(EntryState.FAILED, attachment.state)
-            val message = model.uiState.value.uploadErrorMessage.orEmpty()
+            val message = attachment.failureMessage.orEmpty()
+            assertNull(model.uiState.value.uploadErrorMessage)
             assertTrue("host missing: $message", message.contains("sandbox.example.test"))
             assertTrue("path missing: $message", message.contains("uploads/report.txt"))
             assertTrue("status missing: $message", message.contains("404"))
@@ -406,7 +407,7 @@ class ConversationDetailChatTest {
             val attachment = model.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
             assertEquals(EntryState.UPLOADED, attachment.state)
             assertNotNull(attachment.failureMessage)
-            assertNotNull(model.uiState.value.uploadErrorMessage)
+            assertNull(model.uiState.value.uploadErrorMessage)
             assertTrue(
                 "the failed announcement must not become a user bubble",
                 model.uiState.value.entries.none { it.kind == ChatEntryKind.USER },
@@ -612,15 +613,19 @@ class ConversationDetailChatTest {
         val model = viewModel(repository)
         model.startPolling()
         runCurrent()
-        val groupId = (model.uiState.value.rows.filterIsInstance<ChatRow.ToolGroup>().single()).id
+        val activityId = model.uiState.value.rows.filterIsInstance<ChatRow.ActivityBubble>().first().id
 
-        model.toggleToolGroup(groupId)
+        model.toggleActivity(activityId)
         advanceTimeBy(2_000)
         runCurrent()
         model.stopPolling()
 
-        assertTrue(model.uiState.value.expandedGroupIds.contains(groupId))
-        assertTrue(model.uiState.value.rows.filterIsInstance<ChatRow.ToolGroup>().single().expanded)
+        assertTrue(model.uiState.value.expandedActivityIds.contains(activityId))
+        assertTrue(
+            model.uiState.value.rows.filterIsInstance<ChatRow.ActivityBubble>()
+                .single { it.id == activityId }
+                .expanded,
+        )
     }
 
     @Test

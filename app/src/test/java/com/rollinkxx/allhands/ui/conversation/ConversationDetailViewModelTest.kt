@@ -196,7 +196,9 @@ class ConversationDetailViewModelTest {
         viewModel.uploadFile(UploadSource.fromBytes("big.bin", ByteArray(4)))
         advanceUntilIdle()
 
-        assertEquals("The file is larger than the 25 MiB upload limit.", viewModel.uiState.value.uploadErrorMessage)
+        val attachment = viewModel.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+        assertEquals("The file is larger than the 25 MiB upload limit.", attachment.failureMessage)
+        assertNull(viewModel.uiState.value.uploadErrorMessage)
         assertNull(viewModel.uiState.value.uploadMessage)
         assertTrue(!viewModel.uiState.value.isUploading)
     }
@@ -228,7 +230,7 @@ class ConversationDetailViewModelTest {
             assertEquals(EntryState.UPLOADED_UNVERIFIED, attachment.state)
             assertTrue(attachment.failureMessage!!.contains("agent failed"))
             assertTrue(viewModel.uiState.value.uploadMessage!!.contains("not verified"))
-            assertTrue(viewModel.uiState.value.uploadErrorMessage!!.contains("agent failed"))
+            assertNull(viewModel.uiState.value.uploadErrorMessage)
             assertTrue(!viewModel.uiState.value.isUploading)
         }
 
@@ -250,7 +252,7 @@ class ConversationDetailViewModelTest {
 
             val attachment = viewModel.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
             assertEquals(EntryState.CANCELLED, attachment.state)
-            assertEquals("Upload cancelled.", viewModel.uiState.value.uploadErrorMessage)
+            assertNull(viewModel.uiState.value.uploadErrorMessage)
             assertTrue(!viewModel.uiState.value.isUploading)
             assertNull(viewModel.uiState.value.uploadPhase)
         }

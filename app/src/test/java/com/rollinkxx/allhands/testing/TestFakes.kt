@@ -173,6 +173,12 @@ class FakeOpenHandsApi : OpenHandsApi {
         startTaskCalls += ids
         return startTasksHandler(ids)
     }
+
+    override suspend fun deleteAppConversation(conversationId: String): ApiResult<Unit> =
+        ApiResult.Success(Unit)
+
+    override suspend fun renameAppConversation(conversationId: String, title: String): ApiResult<Unit> =
+        ApiResult.Success(Unit)
 }
 
 class FakeConversationRepository : ConversationRepository {
@@ -219,6 +225,12 @@ class FakeConversationRepository : ConversationRepository {
         sendCalls += conversationId to text
         return sendHandler(conversationId, text)
     }
+
+    override suspend fun deleteConversation(conversationId: String): ApiResult<Unit> =
+        ApiResult.Success(Unit)
+
+    override suspend fun renameConversation(conversationId: String, title: String): ApiResult<Unit> =
+        ApiResult.Success(Unit)
 }
 
 fun conversation(id: String, title: String? = "Conversation $id") = AppConversation(
@@ -286,6 +298,9 @@ class FakeConversationFilesRepository : ConversationFilesRepository {
         progressDuringUpload(onProgress)
         return uploadHandler(conversationId, source)
     }
+
+    override suspend fun downloadFile(conversationId: String, relativePath: String): ApiResult<ByteArray> =
+        ApiResult.Success(ByteArray(0))
 }
 
 data class AgentUploadCall(
@@ -321,4 +336,10 @@ class FakeAgentServerApi(
         onProgress(UploadProgress(UploadPhase.VERIFYING, source.lengthBytes, source.lengthBytes))
         return uploadResult
     }
+
+    override suspend fun downloadFile(
+        endpoint: AgentServerEndpoint,
+        sessionApiKey: String,
+        absolutePath: String,
+    ): ApiResult<ByteArray> = ApiResult.Success(ByteArray(0))
 }
