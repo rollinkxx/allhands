@@ -1,5 +1,6 @@
 package com.rollinkxx.allhands.ui.conversation
 
+import androidx.lifecycle.SavedStateHandle
 import com.rollinkxx.allhands.data.api.ApiError
 import com.rollinkxx.allhands.data.api.ApiResult
 import com.rollinkxx.allhands.data.api.LocalFailure
@@ -269,6 +270,40 @@ class ConversationDetailViewModelTest {
             assertEquals(UploadPhase.UPLOADING, viewModel.uiState.value.uploadPhase)
             assertEquals(0.5f, viewModel.uiState.value.uploadFraction!!, 0.001f)
             viewModel.cancelUpload()
+        }
+
+    @Test
+    fun `pending attachment survives process death as a pick-again row`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val savedState = SavedStateHandle()
+            filesRepository.uploadHandler = { _, _ ->
+                delay(10_000)
+                ApiResult.Success(UploadOutcome(verified = true))
+            }
+            val first = ConversationDetailViewModel(
+                conversationId = "conv_1",
+                repository = FakeConversationRepository(),
+                filesRepository = filesRepository,
+                savedStateHandle = savedState,
+            )
+            first.uploadFile(UploadSource.fromBytes("report.txt", "hello".toByteArray()))
+            runCurrent()
+            first.cancelUpload()
+            runCurrent()
+
+            val restored = ConversationDetailViewModel(
+                conversationId = "conv_1",
+                repository = FakeConversationRepository(),
+                filesRepository = filesRepository,
+                savedStateHandle = savedState,
+            )
+
+            val attachment = restored.uiState.value.entries.single { it.kind == ChatEntryKind.ATTACHMENT }
+            assertEquals(EntryState.CANCELLED, attachment.state)
+            assertEquals("report.txt", attachment.attachment?.fileName)
+            assertEquals("uploads/report.txt", attachment.attachment?.relativePath)
+            assertEquals(false, attachment.attachment?.sourceAvailable)
+            assertTrue(attachment.failureMessage!!.contains("Pick the file again"))
         }
 
     @Test
