@@ -8,8 +8,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rollinkxx.allhands.ui.conversation.ChatEntry
@@ -65,6 +67,8 @@ class ImeLayoutTest {
         composeRule.runOnIdle { inset = 200 }
         val after = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
         assertTrue((after.bottom - after.top).value < (before.bottom - before.top).value)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("m20")))
         val last = composeRule.onNodeWithTag(ConversationDetailTestTags.entry("m20")).getBoundsInRoot()
         val bar = composeRule.onNodeWithTag(ConversationDetailTestTags.InputBar).getBoundsInRoot()
         assertTrue(last.bottom.value <= bar.top.value + 2f)
