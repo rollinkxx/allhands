@@ -7,6 +7,8 @@ enum class StepStatus(val label: String) {
     CANCELLED("dibatalkan"),
     WAITING("menunggu hasil"),
     RESULT_NOT_FOUND("hasil tidak ditemukan"),
+    OUTSIDE_WINDOW("di luar jendela"),
+    RESULT_WITHOUT_STEP("hasil tanpa langkah"),
 }
 
 data class ReasoningInfo(

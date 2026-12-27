@@ -22,6 +22,10 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -80,6 +84,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -352,7 +357,7 @@ fun ConversationDetailScreen(
     val scope = rememberCoroutineScope()
     val inputFocus = remember { FocusRequester() }
     var inputFocused by remember { mutableStateOf(false) }
-    var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var previewImage by remember { mutableStateOf<ImagePreviewRequest?>(null) }
     val copiedLabel = stringResource(R.string.chat_copied)
     val working = state.activity == AgentActivity.Working
     val activityLabel = stringResource(
@@ -374,7 +379,7 @@ fun ConversationDetailScreen(
 
     val leadingItemCount = if (state.hasEarlier || state.earlierErrorMessage != null) 1 else 0
     val bottomItemIndex = leadingItemCount + state.rows.size
-    var didInitialScroll by rememberSaveable { mutableStateOf(false) }
+    var didInitialScroll by remember(state.conversationId) { mutableStateOf(false) }
 
     // First load opens at the newest row instead of the top of the window.
     LaunchedEffect(state.rows.isNotEmpty()) {
@@ -527,9 +532,22 @@ fun ConversationDetailScreen(
         },
     ) { padding ->
         val colors = MaterialTheme.allHandsColors
+        val layoutDirection = LocalLayoutDirection.current
+        val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+        val navigationBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val bottomInset = inputBarPadding(
+            scaffoldBottom = padding.calculateBottomPadding(),
+            imeBottom = imeBottom,
+            navigationBottom = navigationBottom,
+        ).calculateBottomPadding()
         Box(
             modifier = Modifier
-                .padding(padding)
+                .padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                    bottom = 0.dp,
+                )
                 .fillMaxSize(),
         ) {
             when {
@@ -579,7 +597,12 @@ fun ConversationDetailScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag(ConversationDetailTestTags.EventList),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            top = 12.dp,
+                            end = 12.dp,
+                            bottom = 12.dp + bottomInset,
+                        ),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         if (leadingItemCount > 0) {
@@ -603,7 +626,11 @@ fun ConversationDetailScreen(
                                 onRetrySend = onRetrySend,
                                 onRetryUpload = onRetryUpload,
                                 onLoadThumbnail = onLoadThumbnail,
-                                onOpenImage = { previewImage = it },
+                                onOpenImage = { bitmap, attachment ->
+                                    if (attachment != null) {
+                                        previewImage = ImagePreviewRequest(bitmap, attachment, onLoadThumbnail)
+                                    }
+                                },
                             )
                         }
                         item(key = "bottom_spacer") {
@@ -629,7 +656,8 @@ fun ConversationDetailScreen(
                         visible = !atBottom,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(16.dp),
+                            .padding(16.dp)
+                            .padding(bottom = bottomInset),
                         enter = fadeIn(tween(MotionSpecs.fabEnter.duration(animationsEnabled))) +
                             scaleIn(
                                 animationSpec = MotionSpecs.fabEnterSpring(),
@@ -687,8 +715,8 @@ fun ConversationDetailScreen(
             }
         }
     }
-    previewImage?.let { bitmap ->
-        ImagePreviewDialog(bitmap = bitmap, onDismiss = { previewImage = null })
+    previewImage?.let { request ->
+        ImagePreviewDialog(request = request, onDismiss = { previewImage = null })
     }
 }
 
@@ -705,7 +733,7 @@ private fun ChatRowItem(
     onRetrySend: (String) -> Unit,
     onRetryUpload: (String) -> Unit,
     onLoadThumbnail: suspend (String) -> ByteArray?,
-    onOpenImage: (ImageBitmap) -> Unit,
+    onOpenImage: (ImageBitmap, AttachmentInfo?) -> Unit,
 ) {
     when (row) {
         is ChatRow.Day -> DayRow(row)
@@ -1222,7 +1250,10 @@ private fun StepStatusChip(status: StepStatus, entryId: String) {
         StepStatus.DONE -> colors.statusIdleBg
         StepStatus.FAILED, StepStatus.REJECTED -> MaterialTheme.colorScheme.errorContainer
         StepStatus.CANCELLED -> colors.statusIdleBg
-        StepStatus.WAITING -> colors.statusIdleBg
+        StepStatus.WAITING,
+        StepStatus.OUTSIDE_WINDOW,
+        StepStatus.RESULT_WITHOUT_STEP,
+        -> colors.statusIdleBg
         StepStatus.RESULT_NOT_FOUND -> MaterialTheme.colorScheme.errorContainer
     }
     Surface(
@@ -1338,7 +1369,7 @@ private fun AttachmentRow(
     onRetry: (String) -> Unit,
     fraction: Float?,
     onLoadThumbnail: suspend (String) -> ByteArray?,
-    onOpenImage: (ImageBitmap) -> Unit,
+    onOpenImage: (ImageBitmap, AttachmentInfo?) -> Unit,
 ) {
     val colors = MaterialTheme.allHandsColors
     val entry = row.entry
@@ -1350,7 +1381,7 @@ private fun AttachmentRow(
             attachment = attachment,
             fraction = fraction,
             remoteLoader = onLoadThumbnail,
-            onOpenImage = onOpenImage,
+            onOpenImage = { bitmap, info -> onOpenImage(bitmap, info) },
             onRetry = { onRetry(entry.id) },
         )
         return
@@ -1369,7 +1400,7 @@ private fun AttachmentRow(
             AttachmentThumbnail(
                 attachment = attachment,
                 remoteLoader = onLoadThumbnail,
-                onOpenImage = onOpenImage,
+                onOpenImage = { bitmap -> onOpenImage(bitmap, attachment) },
                 modifier = Modifier
                     .semantics { contentDescription = iconDescription }
                     .testTag(ConversationDetailTestTags.attachmentIcon(entry.id)),

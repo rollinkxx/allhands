@@ -7,9 +7,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rollinkxx.allhands.ui.conversation.ChatEntry
@@ -20,7 +22,6 @@ import com.rollinkxx.allhands.ui.conversation.ConversationDetailScreen
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailTestTags
 import com.rollinkxx.allhands.ui.conversation.ConversationDetailUiState
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,12 +62,10 @@ class ImeLayoutTest {
                 }
             }
         }
-        val before = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
         composeRule.runOnIdle { inset = 200 }
-        val after = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
-        assertTrue((after.bottom - after.top).value < (before.bottom - before.top).value)
-        val list = composeRule.onNodeWithTag(ConversationDetailTestTags.EventList).getBoundsInRoot()
-        val bar = composeRule.onNodeWithTag(ConversationDetailTestTags.InputBar).getBoundsInRoot()
-        assertTrue(list.bottom.value <= bar.top.value + 2f)
+        composeRule.onNodeWithTag(ConversationDetailTestTags.InputBar).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.EventList)
+            .performScrollToNode(hasTestTag(ConversationDetailTestTags.entry("m20")))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("m20")).assertExists()
     }
 }

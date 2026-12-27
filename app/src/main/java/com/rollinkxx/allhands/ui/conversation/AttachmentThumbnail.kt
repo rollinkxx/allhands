@@ -37,7 +37,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +50,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class ThumbnailKind { IMAGE, FILE }
+
+object ImageDecodeSizes {
+    const val THUMBNAIL_PX = 256
+    const val BUBBLE_MIN_PX = 1080
+    const val FULL_MAX_PX = 2048
+    const val FULL_ORIGINAL_MAX_BYTES = 2 * 1024 * 1024
+
+    fun bubblePx(screenWidthPx: Int): Int = maxOf(BUBBLE_MIN_PX, screenWidthPx)
+
+    fun sampleSize(width: Int, height: Int, maxPx: Int): Int {
+        var sample = 1
+        while (width / sample > maxPx || height / sample > maxPx) {
+            sample *= 2
+        }
+        return sample
+    }
+}
+
+data class ImagePreviewRequest(
+    val bitmap: ImageBitmap,
+    val attachment: AttachmentInfo,
+    val remoteLoader: suspend (String) -> ByteArray?,
+)
 
 fun thumbnailKind(contentType: String?, fileName: String?): ThumbnailKind {
     val type = contentType.orEmpty().lowercase()
@@ -98,24 +123,25 @@ fun rememberAttachmentBitmapState(
     attachment: AttachmentInfo?,
     remoteLoader: suspend (String) -> ByteArray?,
     kind: ThumbnailKind = thumbnailKind(attachment?.contentType, attachment?.fileName),
+    maxPx: Int = ImageDecodeSizes.THUMBNAIL_PX,
 ): AttachmentBitmapState {
     val context = LocalContext.current
-    var bitmap by remember(attachment?.localUri, attachment?.relativePath) {
+    var bitmap by remember(attachment?.localUri, attachment?.relativePath, maxPx) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    var loading by remember(attachment?.localUri, attachment?.relativePath) {
+    var loading by remember(attachment?.localUri, attachment?.relativePath, maxPx) {
         mutableStateOf(kind == ThumbnailKind.IMAGE)
     }
-    LaunchedEffect(attachment?.localUri, attachment?.relativePath, kind) {
+    LaunchedEffect(attachment?.localUri, attachment?.relativePath, kind, maxPx) {
         if (kind != ThumbnailKind.IMAGE) {
             loading = false
             return@LaunchedEffect
         }
         loading = true
-        bitmap = loadLocal(context, attachment?.localUri)
+        bitmap = loadLocal(context, attachment?.localUri, maxPx)
         if (bitmap == null) {
             attachment?.relativePath?.let { path ->
-                bitmap = remoteLoader(path)?.let(::decodeBytes)
+                bitmap = remoteLoader(path)?.let { decodeBytes(it, maxPx) }
             }
         }
         loading = false
@@ -129,10 +155,18 @@ fun ImageAttachmentBubble(
     attachment: AttachmentInfo,
     fraction: Float?,
     remoteLoader: suspend (String) -> ByteArray?,
-    onOpenImage: (ImageBitmap) -> Unit,
+    onOpenImage: (ImageBitmap, AttachmentInfo) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val state = rememberAttachmentBitmapState(attachment, remoteLoader)
+    val density = LocalDensity.current
+    val screenWidthPx = with(density) {
+        LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+    }
+    val state = rememberAttachmentBitmapState(
+        attachment = attachment,
+        remoteLoader = remoteLoader,
+        maxPx = ImageDecodeSizes.bubblePx(screenWidthPx),
+    )
     val bitmap = state.bitmap
     val ratio = bitmap?.let { it.width.toFloat() / it.height.toFloat() } ?: (4f / 3f)
     BoxWithConstraints(
@@ -145,7 +179,7 @@ fun ImageAttachmentBubble(
                 .aspectRatio(ratio)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF1B1B1B))
-                .clickable(enabled = bitmap != null) { bitmap?.let(onOpenImage) }
+                .clickable(enabled = bitmap != null) { bitmap?.let { onOpenImage(it, attachment) } }
                 .testTag(ConversationDetailTestTags.imageBubble(entry.id)),
         ) {
             if (bitmap != null) {
@@ -219,7 +253,14 @@ fun ImageAttachmentBubble(
 }
 
 @Composable
-fun ImagePreviewDialog(bitmap: ImageBitmap, onDismiss: () -> Unit) {
+fun ImagePreviewDialog(request: ImagePreviewRequest, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var bitmap by remember(request.attachment.localUri, request.attachment.relativePath) {
+        mutableStateOf(request.bitmap)
+    }
+    LaunchedEffect(request.attachment.localUri, request.attachment.relativePath) {
+        loadFullImage(context, request.attachment, request.remoteLoader)?.let { bitmap = it }
+    }
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
@@ -263,41 +304,52 @@ fun ImagePreviewDialog(bitmap: ImageBitmap, onDismiss: () -> Unit) {
     }
 }
 
-private suspend fun loadLocal(context: Context, localUri: String?): ImageBitmap? {
+private suspend fun loadFullImage(
+    context: Context,
+    attachment: AttachmentInfo,
+    remoteLoader: suspend (String) -> ByteArray?,
+): ImageBitmap? {
+    val localMax = if (attachment.sizeBytes in 1..ImageDecodeSizes.FULL_ORIGINAL_MAX_BYTES) {
+        Int.MAX_VALUE
+    } else {
+        ImageDecodeSizes.FULL_MAX_PX
+    }
+    loadLocal(context, attachment.localUri, localMax)?.let { return it }
+    val path = attachment.relativePath ?: return null
+    val bytes = remoteLoader(path) ?: return null
+    val remoteMax = if (bytes.size <= ImageDecodeSizes.FULL_ORIGINAL_MAX_BYTES) {
+        Int.MAX_VALUE
+    } else {
+        ImageDecodeSizes.FULL_MAX_PX
+    }
+    return decodeBytes(bytes, remoteMax)
+}
+
+private suspend fun loadLocal(context: Context, localUri: String?, maxPx: Int): ImageBitmap? {
     if (localUri.isNullOrBlank()) return null
     return withContext(Dispatchers.IO) {
         runCatching {
-            decodeStream {
+            decodeStream({
                 context.contentResolver.openInputStream(Uri.parse(localUri))
-            }
+            }, maxPx)
         }.getOrNull()
     }
 }
 
-private fun decodeBytes(bytes: ByteArray): ImageBitmap? = runCatching {
+private fun decodeBytes(bytes: ByteArray, maxPx: Int): ImageBitmap? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     val options = BitmapFactory.Options().apply {
-        inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+        inSampleSize = ImageDecodeSizes.sampleSize(bounds.outWidth, bounds.outHeight, maxPx)
     }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }.getOrNull()
 
-private fun decodeStream(open: () -> InputStream?): ImageBitmap? {
+private fun decodeStream(open: () -> InputStream?, maxPx: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
     val options = BitmapFactory.Options().apply {
-        inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+        inSampleSize = ImageDecodeSizes.sampleSize(bounds.outWidth, bounds.outHeight, maxPx)
     }
     return open()?.use { BitmapFactory.decodeStream(it, null, options)?.asImageBitmap() }
 }
-
-private fun sampleSize(width: Int, height: Int): Int {
-    var sample = 1
-    while (width / sample > MAX_THUMBNAIL_PX || height / sample > MAX_THUMBNAIL_PX) {
-        sample *= 2
-    }
-    return sample
-}
-
-private const val MAX_THUMBNAIL_PX = 512

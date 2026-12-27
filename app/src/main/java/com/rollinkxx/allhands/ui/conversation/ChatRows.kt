@@ -161,19 +161,33 @@ object ChatRows {
                 ChatEntryKind.USER, ChatEntryKind.ASSISTANT -> {
                     flushActivity()
                     emitDay(instant)
-                    val millis = instant?.toEpochMilli()
-                    val previousMillis = lastMessageMillis
-                    val sameSender = entry.sender != null && entry.sender == lastSender
-                    val withinWindow = millis != null && previousMillis != null &&
-                        millis - previousMillis <= GROUP_WINDOW_MILLIS
-                    rows += ChatRow.Message(
-                        id = entry.id,
-                        entry = entry,
-                        showHeader = !(sameSender && withinWindow),
-                        isLastOfGroup = true,
-                    )
-                    lastSender = entry.sender
-                    lastMessageMillis = millis
+                    if (entry.body.isNullOrBlank()) {
+                        rows += ChatRow.Notice(
+                            id = "blank-${entry.id}",
+                            entry = entry.copy(
+                                kind = ChatEntryKind.NOTICE,
+                                label = "pesan tanpa teks",
+                                body = null,
+                                sender = ChatSender.SYSTEM,
+                            ),
+                        )
+                        lastSender = null
+                        lastMessageMillis = null
+                    } else {
+                        val millis = instant?.toEpochMilli()
+                        val previousMillis = lastMessageMillis
+                        val sameSender = entry.sender != null && entry.sender == lastSender
+                        val withinWindow = millis != null && previousMillis != null &&
+                            millis - previousMillis <= GROUP_WINDOW_MILLIS
+                        rows += ChatRow.Message(
+                            id = entry.id,
+                            entry = entry,
+                            showHeader = !(sameSender && withinWindow),
+                            isLastOfGroup = true,
+                        )
+                        lastSender = entry.sender
+                        lastMessageMillis = millis
+                    }
                 }
 
                 ChatEntryKind.ATTACHMENT -> {
