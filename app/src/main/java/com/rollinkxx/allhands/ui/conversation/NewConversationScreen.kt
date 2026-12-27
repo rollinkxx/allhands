@@ -38,6 +38,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.rollinkxx.allhands.R
 import com.rollinkxx.allhands.data.repository.ConversationCreationRepository
+import com.rollinkxx.allhands.ui.AppBackHandler
 import com.rollinkxx.allhands.ui.theme.AllHandsTheme
 
 object NewConversationTestTags {
@@ -67,6 +68,12 @@ fun NewConversationRoute(
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    AppBackHandler(
+        overlayOpen = false,
+        onCloseOverlay = {},
+        onNavigateBack = onBack,
+    )
 
     LaunchedEffect(state.sessionExpired) {
         if (state.sessionExpired) onSessionExpired()

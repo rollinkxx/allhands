@@ -110,6 +110,7 @@ import com.rollinkxx.allhands.data.repository.ConversationFilesRepository
 import com.rollinkxx.allhands.data.repository.ConversationRepository
 import com.rollinkxx.allhands.data.upload.SafUploadResult
 import com.rollinkxx.allhands.data.upload.SafUploadSource
+import com.rollinkxx.allhands.ui.AppBackHandler
 import com.rollinkxx.allhands.ui.components.ActivityDot
 import com.rollinkxx.allhands.ui.components.RepositoryAvatar
 import com.rollinkxx.allhands.ui.components.StatusChip
@@ -209,6 +210,8 @@ fun ConversationDetailRoute(
     onBack: () -> Unit,
     onSessionExpired: () -> Unit,
     modifier: Modifier = Modifier,
+    overlayOpen: Boolean = false,
+    onCloseOverlay: () -> Unit = {},
     pollIntervalMillis: Long = ConversationDetailViewModel.DEFAULT_POLL_INTERVAL_MILLIS,
     viewModel: ConversationDetailViewModel = viewModel(
         key = "detail-$conversationId",
@@ -238,6 +241,12 @@ fun ConversationDetailRoute(
             }
         }
     }
+
+    AppBackHandler(
+        overlayOpen = overlayOpen,
+        onCloseOverlay = onCloseOverlay,
+        onNavigateBack = onBack,
+    )
 
     // Poll only while the screen is started; this stops when the app goes to the background.
     LaunchedEffect(lifecycleOwner, viewModel) {
