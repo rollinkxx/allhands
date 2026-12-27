@@ -19,12 +19,21 @@ class ChatRowsTest {
         sender = sender,
     )
 
-    private fun tool(id: String, timestamp: String): ChatEntry = ChatEntry(
+    private fun step(id: String, timestamp: String): ChatEntry = ChatEntry(
         id = id,
-        kind = ChatEntryKind.ACTION,
+        kind = ChatEntryKind.STEP,
         label = "terminal",
-        body = "cmd-$id",
+        body = null,
         timestamp = timestamp,
+        step = StepInfo(
+            actionId = id,
+            title = "terminal",
+            reasoning = ReasoningInfo(text = null, empty = true),
+            actionBody = "cmd-$id",
+            observationBody = "out-$id",
+            status = StepStatus.DONE,
+            actionTimestamp = timestamp,
+        ),
     )
 
     @Test
@@ -81,97 +90,94 @@ class ChatRowsTest {
         )
         val days = rows.filterIsInstance<ChatRow.Day>()
         assertEquals(2, days.size)
-        assertEquals(ChatRows.dayId(rows.filterIsInstance<ChatRow.Day>().first().epochDay), days.first().id)
+        assertEquals(ChatRows.dayId(days.first().epochDay), days.first().id)
     }
 
     @Test
-    fun `three consecutive tools collapse into one group`() {
-        val entries = listOf(
-            tool("t1", "2026-12-26T10:00:00Z"),
-            tool("t2", "2026-12-26T10:00:01Z"),
-            tool("t3", "2026-12-26T10:00:02Z"),
-        )
-        val rows = ChatRows.build(entries, zone = zone)
-        val group = rows.filterIsInstance<ChatRow.ToolGroup>().single()
-        assertEquals(ChatRows.toolGroupId("t1"), group.id)
-        assertEquals(listOf("t1", "t2", "t3"), group.entries.map { it.id })
-        assertFalse(group.expanded)
-        assertTrue(rows.filterIsInstance<ChatRow.Tool>().isEmpty())
-    }
-
-    @Test
-    fun `two consecutive tools stay individual rails`() {
+    fun `latest activity bubble is open while the agent works`() {
         val rows = ChatRows.build(
             listOf(
-                tool("t1", "2026-12-26T10:00:00Z"),
-                tool("t2", "2026-12-26T10:00:01Z"),
+                step("s1", "2026-12-26T10:00:00Z"),
+                step("s2", "2026-12-26T10:00:01Z"),
             ),
+            agentWorking = true,
             zone = zone,
         )
-        assertTrue(rows.filterIsInstance<ChatRow.ToolGroup>().isEmpty())
-        assertEquals(listOf("t1", "t2"), rows.filterIsInstance<ChatRow.Tool>().map { it.entry.id })
+        val bubble = rows.filterIsInstance<ChatRow.ActivityBubble>().single()
+        assertEquals(2, bubble.steps.size)
+        assertTrue(bubble.expanded)
     }
 
     @Test
-    fun `group expansion is keyed by id not by position`() {
-        val before = listOf(
-            tool("t1", "2026-12-26T10:00:00Z"),
-            tool("t2", "2026-12-26T10:00:01Z"),
-            tool("t3", "2026-12-26T10:00:02Z"),
-        )
-        val expandedId = ChatRows.toolGroupId("t1")
-        val expanded = ChatRows.build(before, expandedGroupIds = setOf(expandedId), zone = zone)
-        assertTrue(expanded.filterIsInstance<ChatRow.ToolGroup>().single().expanded)
-
-        // A new event prepended must not steal the expansion from the same group.
-        val after = listOf(message("m0", ChatSender.USER, "2026-12-26T09:59:00Z")) + before
-        val stillExpanded = ChatRows.build(after, expandedGroupIds = setOf(expandedId), zone = zone)
-        val group = stillExpanded.filterIsInstance<ChatRow.ToolGroup>().single()
-        assertEquals(expandedId, group.id)
-        assertTrue(group.expanded)
-    }
-
-    @Test
-    fun `tool run is broken by a message`() {
+    fun `explicit collapse keeps the latest activity bubble closed`() {
         val rows = ChatRows.build(
-            listOf(
-                tool("t1", "2026-12-26T10:00:00Z"),
-                tool("t2", "2026-12-26T10:00:01Z"),
-                tool("t3", "2026-12-26T10:00:02Z"),
-                message("m1", ChatSender.AGENT, "2026-12-26T10:00:03Z"),
-                tool("t4", "2026-12-26T10:00:04Z"),
-            ),
+            listOf(step("s1", "2026-12-26T10:00:00Z")),
+            collapsedActivityIds = setOf(ChatRows.activityId("s1")),
+            agentWorking = true,
             zone = zone,
         )
-        assertEquals(1, rows.filterIsInstance<ChatRow.ToolGroup>().size)
-        assertEquals(listOf("t4"), rows.filterIsInstance<ChatRow.Tool>().map { it.entry.id })
+        assertFalse(rows.filterIsInstance<ChatRow.ActivityBubble>().single().expanded)
     }
 
     @Test
-    fun `unknown kinds render as meta rows and keep their label`() {
+    fun `explicit expansion survives a new step`() {
+        val before = listOf(step("s1", "2026-12-26T10:00:00Z"))
+        val activityId = ChatRows.activityId("s1")
+        val expanded = ChatRows.build(
+            before,
+            expandedActivityIds = setOf(activityId),
+            zone = zone,
+        )
+        assertTrue(expanded.filterIsInstance<ChatRow.ActivityBubble>().single().expanded)
+
+        val after = before + step("s2", "2026-12-26T10:00:01Z")
+        val stillExpanded = ChatRows.build(
+            after,
+            expandedActivityIds = setOf(activityId),
+            zone = zone,
+        )
+        val bubble = stillExpanded.filterIsInstance<ChatRow.ActivityBubble>().single()
+        assertEquals(2, bubble.steps.size)
+        assertTrue(bubble.expanded)
+    }
+
+    @Test
+    fun `unknown group renders count kinds and ids without payload`() {
         val rows = ChatRows.build(
             listOf(
                 ChatEntry(
-                    id = "u1",
-                    kind = ChatEntryKind.UNKNOWN,
-                    label = "ConversationStateUpdateEvent",
+                    id = "unknown-u1",
+                    kind = ChatEntryKind.UNKNOWN_GROUP,
+                    label = "Unknown events",
                     body = null,
                     timestamp = "2026-12-26T10:00:00Z",
+                    unknownGroup = UnknownGroupInfo(
+                        count = 2,
+                        kinds = listOf("FutureEvent", "AnotherFutureEvent"),
+                        ids = listOf("u1", "u2"),
+                    ),
                 ),
             ),
             zone = zone,
         )
-        val meta = rows.filterIsInstance<ChatRow.Meta>().single()
-        assertEquals("ConversationStateUpdateEvent", meta.entry.label)
+        val group = rows.filterIsInstance<ChatRow.UnknownGroup>().single()
+        assertEquals(2, group.entry.unknownGroup?.count)
+        assertEquals(listOf("FutureEvent", "AnotherFutureEvent"), group.entry.unknownGroup?.kinds)
+        assertEquals(listOf("u1", "u2"), group.entry.unknownGroup?.ids)
+        assertEquals(null, group.entry.body)
     }
 
     @Test
     fun `three hundred events keep every row id unique`() {
         val entries = (1..300).map { index ->
             if (index % 4 == 0) {
-                tool("t$index", "2026-12-26T10:%02d:%02dZ".format(index / 60 % 60, index % 60))
+                step("s$index", "2026-12-26T10:%02d:%02dZ".format(index / 60 % 60, index % 60))
             } else {
-                message("m$index", if (index % 2 == 0) ChatSender.USER else ChatSender.AGENT, "2026-12-26T10:%02d:%02dZ".format(index / 60 % 60, index % 60))
+                message(
+                    "m$index",
+                    if (index % 2 == 0) ChatSender.USER else ChatSender.AGENT,
+                    "2026-12-26T10:%02d:%02dZ".format(index / 60 % 60, index % 60),
+                )
             }
         }
         val rows = ChatRows.build(entries, zone = zone)

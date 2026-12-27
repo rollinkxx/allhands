@@ -16,55 +16,58 @@ sealed interface ChatRow {
         val isLastOfGroup: Boolean,
     ) : ChatRow
 
-    data class ToolGroup(
-        override val id: String,
-        val entries: List<ChatEntry>,
-        val expanded: Boolean,
-    ) : ChatRow
-
-    data class Tool(
+    data class Step(
         override val id: String,
         val entry: ChatEntry,
         val expanded: Boolean,
     ) : ChatRow
 
-    data class Attachment(override val id: String, val entry: ChatEntry) : ChatRow
+    data class ActivityBubble(
+        override val id: String,
+        val steps: List<ChatEntry>,
+        val expanded: Boolean,
+        val live: Boolean,
+    ) : ChatRow
 
-    data class Meta(override val id: String, val entry: ChatEntry) : ChatRow
+    data class UnknownGroup(override val id: String, val entry: ChatEntry) : ChatRow
+
+    data class Notice(override val id: String, val entry: ChatEntry) : ChatRow
+
+    data class Attachment(override val id: String, val entry: ChatEntry) : ChatRow
 }
 
 object ChatRows {
     /** Two messages from the same sender within this window share one header. */
     const val GROUP_WINDOW_MILLIS = 5 * 60 * 1000L
 
-    /** Three consecutive tool entries or more collapse into one compact line each. */
-    const val TOOL_GROUP_THRESHOLD = 3
-
-    const val TOOL_GROUP_PREFIX = "toolgroup-"
-    const val TOOL_PREFIX = "tool-"
     const val DAY_PREFIX = "day-"
+    const val ACTIVITY_PREFIX = "activity-"
+    const val ACTIVITY_GROUP_WINDOW_MILLIS = 5 * 60 * 1000L
 
-    fun toolGroupId(firstEntryId: String): String = TOOL_GROUP_PREFIX + firstEntryId
-
-    fun toolId(entryId: String): String = TOOL_PREFIX + entryId
+    fun activityId(firstStepId: String): String = ACTIVITY_PREFIX + firstStepId
 
     fun dayId(epochDay: Long): String = DAY_PREFIX + epochDay
 
     /**
-     * Builds the render rows. Expansion comes from the ViewModel keyed by row id, so toggling a
-     * group never changes row identity and never moves the list.
+     * Builds render rows. The newest step is open unless the user explicitly collapsed it.
+     * Expansion is keyed by stable step id, so polling never moves a row.
      */
     fun build(
         entries: List<ChatEntry>,
-        expandedGroupIds: Set<String> = emptySet(),
-        expandedToolIds: Set<String> = emptySet(),
+        expandedStepIds: Set<String> = emptySet(),
+        collapsedStepIds: Set<String> = emptySet(),
+        expandedActivityIds: Set<String> = emptySet(),
+        collapsedActivityIds: Set<String> = emptySet(),
+        agentWorking: Boolean = false,
         zone: ZoneId = ZoneId.systemDefault(),
     ): List<ChatRow> {
         val rows = ArrayList<ChatRow>(entries.size + 4)
-        var toolRun = ArrayList<ChatEntry>()
         var lastSender: ChatSender? = null
         var lastMessageMillis: Long? = null
         var lastDay: Long? = null
+        var activityRun = ArrayList<ChatEntry>()
+        var lastActivityMillis: Long? = null
+        val latestStepId = entries.lastOrNull { it.kind == ChatEntryKind.STEP }?.id
 
         fun emitDay(instant: Instant?) {
             val day = instant?.atZone(zone)?.toLocalDate()?.toEpochDay() ?: return
@@ -74,39 +77,89 @@ object ChatRows {
             }
         }
 
-        fun flushTools() {
-            if (toolRun.isEmpty()) return
-            if (toolRun.size >= TOOL_GROUP_THRESHOLD) {
-                val groupId = toolGroupId(toolRun.first().id)
-                rows += ChatRow.ToolGroup(groupId, toolRun.toList(), groupId in expandedGroupIds)
-            } else {
-                toolRun.forEach { entry ->
-                    rows += ChatRow.Tool(toolId(entry.id), entry, toolId(entry.id) in expandedToolIds)
-                }
-            }
-            toolRun = ArrayList()
+        fun flushActivity() {
+            if (activityRun.isEmpty()) return
+            val first = activityRun.first()
+            val id = activityId(first.id)
+            val isLast = activityRun.last().id == latestStepId
+            val live = isLast && agentWorking
+            val expanded = id in expandedActivityIds ||
+                (live && id !in collapsedActivityIds)
+            rows += ChatRow.ActivityBubble(id, activityRun.toList(), expanded, live)
+            activityRun = ArrayList()
+            lastActivityMillis = null
         }
 
         for (entry in entries) {
             val instant = parseEventInstant(entry.timestamp)
             when (entry.kind) {
-                ChatEntryKind.UNKNOWN -> {
-                    flushTools()
+                ChatEntryKind.STEP -> {
                     emitDay(instant)
-                    rows += ChatRow.Meta(entry.id, entry)
+                    val millis = instant?.toEpochMilli()
+                    val previous = lastActivityMillis
+                    if (previous != null && millis != null &&
+                        millis - previous > ACTIVITY_GROUP_WINDOW_MILLIS
+                    ) {
+                        flushActivity()
+                    }
+                    activityRun += entry
+                    lastActivityMillis = millis
                     lastSender = null
                     lastMessageMillis = null
                 }
 
                 ChatEntryKind.ACTION, ChatEntryKind.OBSERVATION -> {
                     emitDay(instant)
-                    toolRun += entry
+                    val stepEntry = entry.asLegacyStep()
+                    val millis = instant?.toEpochMilli()
+                    val previous = lastActivityMillis
+                    if (previous != null && millis != null &&
+                        millis - previous > ACTIVITY_GROUP_WINDOW_MILLIS
+                    ) {
+                        flushActivity()
+                    }
+                    activityRun += stepEntry
+                    lastActivityMillis = millis
+                    lastSender = null
+                    lastMessageMillis = null
+                }
+
+                ChatEntryKind.UNKNOWN_GROUP -> {
+                    flushActivity()
+                    emitDay(instant)
+                    rows += ChatRow.UnknownGroup(entry.id, entry)
+                    lastSender = null
+                    lastMessageMillis = null
+                }
+
+                ChatEntryKind.UNKNOWN -> {
+                    flushActivity()
+                    emitDay(instant)
+                    rows += ChatRow.UnknownGroup(
+                        entry.id,
+                        entry.copy(
+                            kind = ChatEntryKind.UNKNOWN_GROUP,
+                            unknownGroup = UnknownGroupInfo(
+                                count = 1,
+                                kinds = listOf(entry.label),
+                                ids = listOf(entry.id),
+                            ),
+                        ),
+                    )
+                    lastSender = null
+                    lastMessageMillis = null
+                }
+
+                ChatEntryKind.NOTICE -> {
+                    flushActivity()
+                    emitDay(instant)
+                    rows += ChatRow.Notice(entry.id, entry)
                     lastSender = null
                     lastMessageMillis = null
                 }
 
                 ChatEntryKind.USER, ChatEntryKind.ASSISTANT -> {
-                    flushTools()
+                    flushActivity()
                     emitDay(instant)
                     val millis = instant?.toEpochMilli()
                     val previousMillis = lastMessageMillis
@@ -124,7 +177,7 @@ object ChatRows {
                 }
 
                 ChatEntryKind.ATTACHMENT -> {
-                    flushTools()
+                    flushActivity()
                     emitDay(instant)
                     rows += ChatRow.Attachment(entry.id, entry)
                     lastSender = null
@@ -132,7 +185,8 @@ object ChatRows {
                 }
             }
         }
-        flushTools()
+
+        flushActivity()
 
         return rows.mapIndexed { index, row ->
             if (row is ChatRow.Message) {
@@ -143,5 +197,21 @@ object ChatRows {
                 row
             }
         }
+    }
+
+    private fun ChatEntry.asLegacyStep(): ChatEntry {
+        val isObservation = kind == ChatEntryKind.OBSERVATION
+        return copy(
+            kind = ChatEntryKind.STEP,
+            step = StepInfo(
+                actionId = id,
+                title = label,
+                reasoning = ReasoningInfo(text = null, empty = true),
+                actionBody = if (isObservation) null else body,
+                observationBody = if (isObservation) body else null,
+                status = StepStatus.DONE,
+                actionTimestamp = timestamp,
+            ),
+        )
     }
 }

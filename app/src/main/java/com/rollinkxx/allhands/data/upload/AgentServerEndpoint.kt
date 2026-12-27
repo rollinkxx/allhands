@@ -18,6 +18,11 @@ data class AgentServerEndpoint(
         baseUrl.newBuilder()
             .addPathSegments("api/file/upload")
             .build()
+
+    fun fileDownloadUrl(): HttpUrl =
+        baseUrl.newBuilder()
+            .addPathSegments("api/file/download")
+            .build()
 }
 
 sealed interface EndpointResolution {

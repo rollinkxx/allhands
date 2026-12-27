@@ -12,6 +12,7 @@ class UploadSource(
     val fileName: String,
     val lengthBytes: Long,
     val contentType: String?,
+    val localUri: String? = null,
     private val streamOpener: () -> InputStream,
 ) {
     fun openStream(): InputStream = streamOpener()

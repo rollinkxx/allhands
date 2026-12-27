@@ -136,6 +136,60 @@ class OpenHandsApiClient(
             }
         }
 
+    override suspend fun deleteAppConversation(conversationId: String): ApiResult<Unit> =
+        execute(
+            method = "DELETE",
+            url = baseUrl.newBuilder()
+                .addPathSegments("api/v1/app-conversations")
+                .addPathSegment(conversationId)
+                .build(),
+            body = null,
+        ) { ApiResult.Success(Unit) }
+
+    override suspend fun renameAppConversation(conversationId: String, title: String): ApiResult<Unit> {
+        val body = json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            JsonObject(mapOf("title" to kotlinx.serialization.json.JsonPrimitive(title))),
+        )
+        return execute(
+            method = "PATCH",
+            url = baseUrl.newBuilder()
+                .addPathSegments("api/v1/app-conversations")
+                .addPathSegment(conversationId)
+                .build(),
+            body = body,
+        ) { ApiResult.Success(Unit) }
+    }
+
+    private suspend fun <T> execute(
+        method: String,
+        url: HttpUrl,
+        body: String?,
+        decode: (String) -> T,
+    ): ApiResult<T> = withContext(Dispatchers.IO) {
+        val builder = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $apiKey")
+            .header("Accept", "application/json")
+        if (body != null) {
+            builder.header("Content-Type", "application/json")
+            builder.method(method, body.toRequestBody(JSON_MEDIA_TYPE))
+        } else {
+            builder.method(method, null)
+        }
+        try {
+            httpClient.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    ApiResult.Failure(apiErrorForStatus(response.code, response.retryAfterSeconds()))
+                } else {
+                    decodeBody(decode, response.body.string())
+                }
+            }
+        } catch (io: IOException) {
+            ApiResult.Failure(ApiError.Network(io))
+        }
+    }
+
     private fun url(path: String, configure: HttpUrl.Builder.() -> Unit = {}): HttpUrl =
         baseUrl.newBuilder()
             .addPathSegments(path)

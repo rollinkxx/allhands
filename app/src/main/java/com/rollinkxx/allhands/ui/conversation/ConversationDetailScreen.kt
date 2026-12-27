@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -36,8 +37,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -75,8 +74,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.LocalContentColor
@@ -148,6 +149,7 @@ object ConversationDetailTestTags {
     const val Uploading = "conversation_detail_uploading"
     const val UploadProgress = "conversation_detail_upload_progress"
     const val UploadCancel = "conversation_detail_upload_cancel"
+    const val InputBar = "conversation_detail_input_bar"
     const val EventList = "conversation_detail_events"
     const val BottomSentinel = "conversation_detail_bottom_sentinel"
     const val Activity = "conversation_detail_activity"
@@ -169,11 +171,41 @@ object ConversationDetailTestTags {
     fun retryUpload(id: String): String = "conversation_detail_retry_upload_$id"
     fun attachmentName(id: String): String = "conversation_detail_attachment_$id"
     fun attachmentPath(id: String): String = "conversation_detail_attachment_path_$id"
+    fun attachmentThumbnail(id: String): String = "conversation_detail_attachment_thumbnail_$id"
+    fun attachmentFallback(id: String): String = "conversation_detail_attachment_fallback_$id"
+    fun imageBubble(id: String): String = "conversation_detail_image_bubble_$id"
+    fun imageBubbleImage(id: String): String = "conversation_detail_image_$id"
+    fun imageBubbleProgress(id: String): String = "conversation_detail_image_progress_$id"
+    fun imageBubbleSent(id: String): String = "conversation_detail_image_sent_$id"
+    fun imageBubbleFailed(id: String): String = "conversation_detail_image_failed_$id"
+    fun imageBubbleRetry(id: String): String = "conversation_detail_image_retry_$id"
+    fun imageBubbleTime(id: String): String = "conversation_detail_image_time_$id"
+    fun imageBubblePlaceholder(id: String): String = "conversation_detail_image_placeholder_$id"
+    const val ImagePreview = "conversation_detail_image_preview"
+    const val ImagePreviewClose = "conversation_detail_image_preview_close"
     fun attachmentSize(id: String): String = "conversation_detail_attachment_size_$id"
     fun attachmentIcon(id: String): String = "conversation_detail_attachment_icon_$id"
-    fun toolGroupToggle(groupId: String): String = "conversation_detail_tool_group_$groupId"
-    fun toolToggle(entryId: String): String = "conversation_detail_tool_$entryId"
+    fun stepToggle(entryId: String): String = "conversation_detail_step_toggle_$entryId"
+    fun stepReasoning(entryId: String): String = "conversation_detail_step_reasoning_$entryId"
+    fun stepAction(entryId: String): String = "conversation_detail_step_action_$entryId"
+    fun stepObservation(entryId: String): String = "conversation_detail_step_observation_$entryId"
+    fun stepStatus(entryId: String): String = "conversation_detail_step_status_$entryId"
+    fun stepRisk(entryId: String): String = "conversation_detail_step_risk_$entryId"
+    fun stepCritic(entryId: String): String = "conversation_detail_step_critic_$entryId"
+    fun stepCopy(entryId: String): String = "conversation_detail_step_copy_$entryId"
+    fun activityBubble(id: String): String = "conversation_detail_activity_$id"
+    fun activityToggle(id: String): String = "conversation_detail_activity_toggle_$id"
+    fun activityCount(id: String): String = "conversation_detail_activity_count_$id"
+    fun activityStatus(id: String): String = "conversation_detail_activity_status_$id"
+    fun activityStep(id: String): String = "conversation_detail_activity_step_$id"
+    fun activityStepToggle(id: String): String = "conversation_detail_activity_step_toggle_$id"
+    fun activityStepAction(id: String): String = "conversation_detail_activity_step_action_$id"
+    fun activityStepObservation(id: String): String = "conversation_detail_activity_step_observation_$id"
+    fun unknownGroup(entryId: String): String = "conversation_detail_unknown_group_$entryId"
+    fun unknownKinds(entryId: String): String = "conversation_detail_unknown_kinds_$entryId"
+    fun unknownIds(entryId: String): String = "conversation_detail_unknown_ids_$entryId"
     fun entryBody(id: String): String = "conversation_detail_body_$id"
+    fun messageTime(id: String): String = "conversation_detail_message_time_$id"
     fun truncation(id: String): String = "conversation_detail_truncation_$id"
     fun copyFullText(id: String): String = "conversation_detail_copy_full_$id"
 }
@@ -280,10 +312,11 @@ fun ConversationDetailRoute(
         onAttachFile = { filePicker.launch(arrayOf("*/*")) },
         onCancelUpload = viewModel::cancelUpload,
         onLoadEarlier = viewModel::loadEarlier,
-        onToggleToolGroup = viewModel::toggleToolGroup,
-        onToggleTool = viewModel::toggleTool,
+        onToggleStep = viewModel::toggleStep,
+        onToggleActivity = viewModel::toggleActivity,
         onRetrySend = viewModel::retrySend,
         onRetryUpload = viewModel::retryUpload,
+        onLoadThumbnail = viewModel::loadAttachmentThumbnail,
         onAtBottomChanged = viewModel::onAtBottomChanged,
         onNewMessagesSeen = viewModel::onNewMessagesSeen,
         modifier = modifier,
@@ -300,10 +333,11 @@ fun ConversationDetailScreen(
     onAttachFile: () -> Unit,
     onCancelUpload: () -> Unit = {},
     onLoadEarlier: () -> Unit = {},
-    onToggleToolGroup: (String) -> Unit = {},
-    onToggleTool: (String) -> Unit = {},
+    onToggleStep: (String) -> Unit = {},
+    onToggleActivity: (String) -> Unit = {},
     onRetrySend: (String) -> Unit = {},
     onRetryUpload: (String) -> Unit = {},
+    onLoadThumbnail: suspend (String) -> ByteArray? = { null },
     onAtBottomChanged: (Boolean) -> Unit = {},
     onNewMessagesSeen: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -317,6 +351,8 @@ fun ConversationDetailScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val inputFocus = remember { FocusRequester() }
+    var inputFocused by remember { mutableStateOf(false) }
+    var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
     val copiedLabel = stringResource(R.string.chat_copied)
     val working = state.activity == AgentActivity.Working
     val activityLabel = stringResource(
@@ -349,6 +385,11 @@ fun ConversationDetailScreen(
     }
     LaunchedEffect(state.scrollToBottomRequests) {
         if (state.scrollToBottomRequests > 0 && state.rows.isNotEmpty()) {
+            listState.scrollToItem(bottomItemIndex)
+        }
+    }
+    LaunchedEffect(inputFocused) {
+        if (inputFocused && state.rows.isNotEmpty()) {
             listState.scrollToItem(bottomItemIndex)
         }
     }
@@ -475,6 +516,7 @@ fun ConversationDetailScreen(
                 truncationWarning = state.truncationWarning,
                 onAttachFile = onAttachFile,
                 onCancelUpload = onCancelUpload,
+                onInputFocusChanged = { inputFocused = it },
                 onSend = {
                     // Read the state object, not a captured snapshot, at click time.
                     val text = draftState.value.text
@@ -555,10 +597,13 @@ fun ConversationDetailScreen(
                                 uploadEntryId = state.uploadEntryId,
                                 uploadFraction = state.uploadFraction,
                                 onCopy = copyText,
-                                onToggleToolGroup = onToggleToolGroup,
-                                onToggleTool = onToggleTool,
+                                onToggleStep = onToggleStep,
+                                onToggleActivity = onToggleActivity,
+                                expandedStepIds = state.expandedStepIds,
                                 onRetrySend = onRetrySend,
                                 onRetryUpload = onRetryUpload,
+                                onLoadThumbnail = onLoadThumbnail,
+                                onOpenImage = { previewImage = it },
                             )
                         }
                         item(key = "bottom_spacer") {
@@ -642,6 +687,9 @@ fun ConversationDetailScreen(
             }
         }
     }
+    previewImage?.let { bitmap ->
+        ImagePreviewDialog(bitmap = bitmap, onDismiss = { previewImage = null })
+    }
 }
 
 @Composable
@@ -651,22 +699,34 @@ private fun ChatRowItem(
     uploadEntryId: String?,
     uploadFraction: Float?,
     onCopy: (String) -> Unit,
-    onToggleToolGroup: (String) -> Unit,
-    onToggleTool: (String) -> Unit,
+    onToggleStep: (String) -> Unit,
+    onToggleActivity: (String) -> Unit,
+    expandedStepIds: Set<String>,
     onRetrySend: (String) -> Unit,
     onRetryUpload: (String) -> Unit,
+    onLoadThumbnail: suspend (String) -> ByteArray?,
+    onOpenImage: (ImageBitmap) -> Unit,
 ) {
     when (row) {
         is ChatRow.Day -> DayRow(row)
         is ChatRow.Message -> MessageRow(row, row.entry.id == animateEntryId, onCopy, onRetrySend)
-        is ChatRow.ToolGroup -> ToolGroupRow(row, onToggleToolGroup)
-        is ChatRow.Tool -> ToolRow(row, onToggleTool)
+        is ChatRow.Step -> StepCard(row, onToggleStep, onCopy)
+        is ChatRow.ActivityBubble -> ActivityBubbleCard(
+            row = row,
+            expandedStepIds = expandedStepIds,
+            onToggleBubble = onToggleActivity,
+            onToggleStep = onToggleStep,
+            onCopy = onCopy,
+        )
+        is ChatRow.UnknownGroup -> UnknownGroupRow(row)
+        is ChatRow.Notice -> NoticeRow(row)
         is ChatRow.Attachment -> AttachmentRow(
             row = row,
             onRetry = onRetryUpload,
             fraction = if (row.entry.id == uploadEntryId) uploadFraction else null,
+            onLoadThumbnail = onLoadThumbnail,
+            onOpenImage = onOpenImage,
         )
-        is ChatRow.Meta -> MetaRow(row)
     }
 }
 
@@ -811,13 +871,18 @@ private fun MessageRow(
                     }
                 }
 
-                else -> if (row.isLastOfGroup) {
-                    Text(
-                        text = RelativeTime.format(parseEventInstant(entry.timestamp), Instant.now()),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                    )
-                }
+                else -> Unit
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    text = RelativeTime.clockLabel(parseEventInstant(entry.timestamp)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary.copy(alpha = 0.7f),
+                    modifier = Modifier.testTag(ConversationDetailTestTags.messageTime(entry.id)),
+                )
             }
         }
     }
@@ -863,132 +928,406 @@ private fun MessageRow(
     }
 }
 
+
 @Composable
-private fun ToolGroupRow(row: ChatRow.ToolGroup, onToggle: (String) -> Unit) {
+private fun ActivityBubbleCard(
+    row: ChatRow.ActivityBubble,
+    expandedStepIds: Set<String>,
+    onToggleBubble: (String) -> Unit,
+    onToggleStep: (String) -> Unit,
+    onCopy: (String) -> Unit,
+) {
     val colors = MaterialTheme.allHandsColors
-    val animationsEnabled = LocalAnimationsEnabled.current
-    val rotation by animateFloatAsState(
-        targetValue = if (row.expanded) 180f else 0f,
-        animationSpec = MotionSpecs.tweenOf(MotionSpecs.expandChevron, animationsEnabled),
-        label = "group-chevron",
-    )
+    val last = row.steps.lastOrNull()?.step
+    val label = last?.title ?: "aktivitas"
+    val status = last?.status ?: StepStatus.WAITING
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
-            .semantics(mergeDescendants = false) {},
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.assistantCard)
+            .testTag(ConversationDetailTestTags.activityBubble(row.id))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        row.entries.forEach { entry ->
-            ToolLine(
-                entry = entry,
-                expanded = row.expanded,
-                accent = entry.kind == ChatEntryKind.ACTION,
-                onToggle = { onToggle(row.id) },
-                showToggle = false,
-            )
-        }
-        TextButton(
-            onClick = { onToggle(row.id) },
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag(ConversationDetailTestTags.toolGroupToggle(row.id)),
+                .fillMaxWidth()
+                .clickable { onToggleBubble(row.id) }
+                .testTag(ConversationDetailTestTags.activityToggle(row.id)),
         ) {
+            Text(text = "\u2699", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.width(6.dp))
             Text(
-                text = if (row.expanded) {
-                    pluralStringResource(R.plurals.chat_hide_group, row.entries.size, row.entries.size)
-                } else {
-                    pluralStringResource(R.plurals.chat_open_group, row.entries.size, row.entries.size)
-                },
+                text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = colors.textSecondary,
-            )
-            Text(text = if (rotation >= 90f) "▴" else "▾", color = colors.textSecondary)
-        }
-    }
-}
-
-@Composable
-private fun ToolRow(row: ChatRow.Tool, onToggle: (String) -> Unit) {
-    ToolLine(
-        entry = row.entry,
-        expanded = row.expanded,
-        accent = row.entry.kind == ChatEntryKind.ACTION,
-        onToggle = { onToggle(row.entry.id) },
-        showToggle = row.entry.body?.length?.let { it > ChatTextLimits.COMPACT_LINE_CHARS } ?: false,
-        toggleTag = ConversationDetailTestTags.toolToggle(row.entry.id),
-    )
-}
-
-@Composable
-private fun ToolLine(
-    entry: ChatEntry,
-    expanded: Boolean,
-    accent: Boolean,
-    onToggle: () -> Unit,
-    showToggle: Boolean = true,
-    toggleTag: String? = null,
-) {
-    val colors = MaterialTheme.allHandsColors
-    val animationsEnabled = LocalAnimationsEnabled.current
-    val body = entry.body.orEmpty()
-    val shown = if (expanded) {
-        hardCut(body, ChatTextLimits.TOOL_BODY_CHARS).text
-    } else {
-        hardCut(body, ChatTextLimits.COMPACT_LINE_CHARS).text
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .testTag(ConversationDetailTestTags.entry(entry.id)),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(2.dp)
-                .fillMaxHeight()
-                .background(if (accent) colors.toolRailAccent else colors.toolRailBorder),
-        )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .background(colors.toolRail)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = entry.label,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textSecondary,
+                color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            if (body.isNotBlank()) {
-                Text(
-                    text = shown,
-                    style = ToolBodyStyle.copy(textDirection = TextDirection.Ltr),
-                    color = colors.textPrimary,
-                    maxLines = if (expanded) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag(ConversationDetailTestTags.entryBody(entry.id)),
+            Text(
+                text = "${row.steps.size} langkah",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                modifier = Modifier.testTag(ConversationDetailTestTags.activityCount(row.id)),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = status.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                modifier = Modifier.testTag(ConversationDetailTestTags.activityStatus(row.id)),
+            )
+            Text(text = if (row.expanded) "▴" else "▾", color = colors.textSecondary)
+        }
+        if (row.expanded) {
+            row.steps.forEach { entry ->
+                val step = entry.step ?: return@forEach
+                val stepExpanded = entry.id in expandedStepIds
+                ActivityStepRow(
+                    entry = entry,
+                    step = step,
+                    expanded = stepExpanded,
+                    onToggle = { onToggleStep(entry.id) },
+                    onCopy = onCopy,
                 )
             }
-            if (showToggle) {
-                TextButton(
-                    onClick = onToggle,
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .then(
-                            if (toggleTag != null) Modifier.testTag(toggleTag) else Modifier,
-                        ),
-                ) {
-                    Text(
-                        text = stringResource(if (expanded) R.string.chat_hide else R.string.chat_open),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+        }
+    }
+}
+
+@Composable
+private fun ActivityStepRow(
+    entry: ChatEntry,
+    step: StepInfo,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    val colors = MaterialTheme.allHandsColors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(ConversationDetailTestTags.activityStep(entry.id)),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .testTag(ConversationDetailTestTags.activityStepToggle(entry.id)),
+        ) {
+            Text(
+                text = step.title,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = step.status.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+            Text(text = if (expanded) "▴" else "▾", color = colors.textSecondary)
+        }
+        if (expanded) {
+            ReasoningBlock(step.reasoning, true, ChatTextLimits.STEP_BODY_OPEN_CHARS, entry.id, onCopy)
+            step.actionBody?.takeIf { it.isNotBlank() }?.let { body ->
+                StepTextBlock(
+                    label = "argumen",
+                    body = body,
+                    expanded = true,
+                    limit = ChatTextLimits.STEP_BODY_OPEN_CHARS,
+                    entryId = entry.id,
+                    tag = ConversationDetailTestTags.activityStepAction(entry.id),
+                    onCopy = onCopy,
+                )
+            }
+            step.observationBody?.takeIf { it.isNotBlank() }?.let { body ->
+                StepTextBlock(
+                    label = "hasil",
+                    body = body,
+                    expanded = true,
+                    limit = ChatTextLimits.STEP_BODY_OPEN_CHARS,
+                    entryId = entry.id,
+                    tag = ConversationDetailTestTags.activityStepObservation(entry.id),
+                    onCopy = onCopy,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepCard(
+    row: ChatRow.Step,
+    onToggle: (String) -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    val step = row.entry.step ?: return
+    val colors = MaterialTheme.allHandsColors
+    val limit = if (row.expanded) {
+        ChatTextLimits.STEP_BODY_OPEN_CHARS
+    } else {
+        ChatTextLimits.STEP_BODY_CLOSED_CHARS
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.assistantCard)
+            .testTag(ConversationDetailTestTags.entry(row.entry.id))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = step.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StepStatusChip(step.status, row.entry.id)
+                    step.securityRisk?.let { RiskChip(it, row.entry.id) }
+                    step.critic?.let { CriticBadge(it, row.entry.id) }
                 }
             }
+            TextButton(
+                onClick = { onToggle(row.entry.id) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ConversationDetailTestTags.stepToggle(row.entry.id)),
+            ) {
+                Text(stringResource(if (row.expanded) R.string.chat_hide else R.string.chat_open))
+            }
+        }
+        ReasoningBlock(step.reasoning, row.expanded, limit, row.entry.id, onCopy)
+        step.actionBody?.takeIf { it.isNotBlank() }?.let { body ->
+            StepTextBlock(
+                label = "aksi",
+                body = body,
+                expanded = row.expanded,
+                limit = limit,
+                entryId = row.entry.id,
+                tag = ConversationDetailTestTags.stepAction(row.entry.id),
+                onCopy = onCopy,
+            )
+        }
+        step.observationBody?.takeIf { it.isNotBlank() }?.let { body ->
+            StepTextBlock(
+                label = "hasil",
+                body = body,
+                expanded = row.expanded,
+                limit = limit,
+                entryId = row.entry.id,
+                tag = ConversationDetailTestTags.stepObservation(row.entry.id),
+                onCopy = onCopy,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReasoningBlock(
+    reasoning: ReasoningInfo,
+    expanded: Boolean,
+    limit: Int,
+    entryId: String,
+    onCopy: (String) -> Unit,
+) {
+    val colors = MaterialTheme.allHandsColors
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = if (reasoning.empty) "berpikir · kosong" else "berpikir",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            modifier = Modifier.testTag(ConversationDetailTestTags.stepReasoning(entryId)),
+        )
+        reasoning.text?.takeIf { it.isNotBlank() }?.let { text ->
+            val cut = hardCut(text, limit)
+            Text(
+                text = cut.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = if (expanded) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (cut.truncated) {
+                TextButton(
+                    onClick = { onCopy(text) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ConversationDetailTestTags.stepCopy(entryId)),
+                ) {
+                    Text(stringResource(R.string.chat_copy_full))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepTextBlock(
+    label: String,
+    body: String,
+    expanded: Boolean,
+    limit: Int,
+    entryId: String,
+    tag: String,
+    onCopy: (String) -> Unit,
+) {
+    val colors = MaterialTheme.allHandsColors
+    val cut = hardCut(body, limit)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+        )
+        Text(
+            text = cut.text,
+            style = ToolBodyStyle.copy(textDirection = TextDirection.Ltr),
+            color = colors.textPrimary,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(tag),
+        )
+        if (cut.truncated) {
+            TextButton(
+                onClick = { onCopy(body) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ConversationDetailTestTags.stepCopy(entryId)),
+            ) {
+                Text(stringResource(R.string.chat_copy_full))
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepStatusChip(status: StepStatus, entryId: String) {
+    val colors = MaterialTheme.allHandsColors
+    val background = when (status) {
+        StepStatus.DONE -> colors.statusIdleBg
+        StepStatus.FAILED, StepStatus.REJECTED -> MaterialTheme.colorScheme.errorContainer
+        StepStatus.CANCELLED -> colors.statusIdleBg
+        StepStatus.WAITING -> colors.statusIdleBg
+        StepStatus.RESULT_NOT_FOUND -> MaterialTheme.colorScheme.errorContainer
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = background,
+        modifier = Modifier.testTag(ConversationDetailTestTags.stepStatus(entryId)),
+    ) {
+        Text(
+            text = status.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun RiskChip(risk: String, entryId: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.testTag(ConversationDetailTestTags.stepRisk(entryId)),
+    ) {
+        Text(
+            text = "risk: $risk",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun CriticBadge(critic: String, entryId: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.testTag(ConversationDetailTestTags.stepCritic(entryId)),
+    ) {
+        Text(
+            text = "critic: $critic",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun UnknownGroupRow(row: ChatRow.UnknownGroup) {
+    val colors = MaterialTheme.allHandsColors
+    val group = row.entry.unknownGroup ?: return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.toolRail)
+            .testTag(ConversationDetailTestTags.unknownGroup(row.entry.id))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "${group.count} event tak dikenal",
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.textSecondary,
+        )
+        Text(
+            text = group.kinds.joinToString(", "),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            modifier = Modifier.testTag(ConversationDetailTestTags.unknownKinds(row.entry.id)),
+        )
+        Text(
+            text = group.ids.joinToString(", "),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(ConversationDetailTestTags.unknownIds(row.entry.id)),
+        )
+    }
+}
+
+@Composable
+private fun NoticeRow(row: ChatRow.Notice) {
+    val colors = MaterialTheme.allHandsColors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .testTag(ConversationDetailTestTags.entry(row.entry.id)),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = row.entry.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+        )
+        row.entry.body?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                text = hardCut(it, ChatTextLimits.STEP_BODY_CLOSED_CHARS).text,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
         }
     }
 }
@@ -998,11 +1337,24 @@ private fun AttachmentRow(
     row: ChatRow.Attachment,
     onRetry: (String) -> Unit,
     fraction: Float?,
+    onLoadThumbnail: suspend (String) -> ByteArray?,
+    onOpenImage: (ImageBitmap) -> Unit,
 ) {
     val colors = MaterialTheme.allHandsColors
     val entry = row.entry
     val attachment = entry.attachment
     val iconDescription = stringResource(R.string.chat_attachment_icon_description)
+    if (attachment != null && thumbnailKind(attachment.contentType, attachment.fileName) == ThumbnailKind.IMAGE) {
+        ImageAttachmentBubble(
+            entry = entry,
+            attachment = attachment,
+            fraction = fraction,
+            remoteLoader = onLoadThumbnail,
+            onOpenImage = onOpenImage,
+            onRetry = { onRetry(entry.id) },
+        )
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1014,9 +1366,10 @@ private fun AttachmentRow(
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "\uD83D\uDCCE",
-                style = MaterialTheme.typography.bodyLarge,
+            AttachmentThumbnail(
+                attachment = attachment,
+                remoteLoader = onLoadThumbnail,
+                onOpenImage = onOpenImage,
                 modifier = Modifier
                     .semantics { contentDescription = iconDescription }
                     .testTag(ConversationDetailTestTags.attachmentIcon(entry.id)),
@@ -1156,20 +1509,6 @@ private fun AttachmentStatusWithRetry(
 }
 
 @Composable
-private fun MetaRow(row: ChatRow.Meta) {
-    val colors = MaterialTheme.allHandsColors
-    Text(
-        text = row.entry.label,
-        style = MaterialTheme.typography.labelSmall,
-        color = colors.textSecondary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp)
-            .testTag(ConversationDetailTestTags.entry(row.entry.id)),
-    )
-}
-
-@Composable
 private fun LoadEarlierRow(state: ConversationDetailUiState, onLoadEarlier: () -> Unit) {
     val colors = MaterialTheme.allHandsColors
     Column(
@@ -1263,6 +1602,7 @@ private fun InputBar(
     truncationWarning: String?,
     onAttachFile: () -> Unit,
     onCancelUpload: () -> Unit,
+    onInputFocusChanged: (Boolean) -> Unit,
     onSend: () -> Unit,
     inputFocus: FocusRequester,
 ) {
@@ -1295,22 +1635,12 @@ private fun InputBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag(ConversationDetailTestTags.InputBar),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
-                    onClick = onAttachFile,
-                    enabled = !isUploading,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ConversationDetailTestTags.Attach),
-                ) {
-                    Text(stringResource(R.string.conversation_attach))
-                }
-                if (isUploading) {
+            if (isUploading) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     ActivityDot(
                         working = true,
                         size = 8,
@@ -1374,7 +1704,11 @@ private fun InputBar(
                 )
             }
             val tooLong = draft.text.length > ConversationDetailViewModel.MAX_MESSAGE_LENGTH
-            if (draft.text.isNotEmpty()) {
+            if (com.rollinkxx.allhands.ui.format.shouldShowDraftCounter(
+                    draft.text.length,
+                    ConversationDetailViewModel.MAX_MESSAGE_LENGTH,
+                )
+            ) {
                 Text(
                     text = stringResource(
                         R.string.chat_draft_counter,
@@ -1403,12 +1737,23 @@ private fun InputBar(
                 )
             }
             Row(verticalAlignment = Alignment.Bottom) {
+                TextButton(
+                    onClick = onAttachFile,
+                    enabled = !isUploading,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag(ConversationDetailTestTags.Attach),
+                ) {
+                    Text(stringResource(R.string.conversation_attach))
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = onDraftChange,
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(inputFocus)
+                        .onFocusChanged { onInputFocusChanged(it.isFocused) }
                         .testTag(ConversationDetailTestTags.Input),
                     label = { Text(stringResource(R.string.conversation_send_hint)) },
                     maxLines = 6,

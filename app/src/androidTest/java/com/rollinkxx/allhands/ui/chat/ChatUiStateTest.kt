@@ -278,14 +278,27 @@ class ChatUiStateTest {
     @Test
     fun twentyThousandCharacterObservationIsCut() {
         val entries = arrayOf(plainEntry("t1", ChatEntryKind.OBSERVATION, "x".repeat(20_000)))
-        showScreen(stateWith(*entries))
-        waitForTag(ConversationDetailTestTags.entry("t1"))
-        val node = composeRule.onNodeWithTag(ConversationDetailTestTags.entryBody("t1"))
-        node.assertIsDisplayed()
+        showScreen(
+            stateWith(*entries).copy(
+                expandedActivityIds = setOf("activity-t1"),
+                expandedStepIds = setOf("t1"),
+                rows = ChatRows.build(
+                    entries.toList(),
+                    expandedActivityIds = setOf("activity-t1"),
+                    expandedStepIds = setOf("t1"),
+                ),
+            ),
+        )
+        waitForTag(ConversationDetailTestTags.activityBubble("activity-t1"))
+        val node = composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepObservation("t1"),
+            useUnmergedTree = true,
+        )
+        node.assertExists()
         val text = node.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
             ?.joinToString("") { it.text }
             .orEmpty()
-        assertTrue("expected a cut body, got ${text.length} chars", text.length in 1..2_001)
+        assertTrue("expected a cut body, got ${text.length} chars", text.length in 1..8_001)
     }
 
     @Test
@@ -479,9 +492,12 @@ class ChatUiStateTest {
                 plainEntry("t3", ChatEntryKind.ACTION, "echo three"),
             ),
         )
-        waitForTag(ConversationDetailTestTags.entry("t1"))
-        composeRule.onNodeWithText("open 3 steps").assertIsDisplayed()
-        composeRule.onNodeWithTag(ConversationDetailTestTags.entry("t1")).assertIsDisplayed()
+        waitForTag(ConversationDetailTestTags.activityBubble("activity-t1"))
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityCount("activity-t1"),
+            useUnmergedTree = true,
+        ).assertTextEquals("3 langkah")
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityBubble("activity-t1")).assertIsDisplayed()
     }
 
     @Test
@@ -509,9 +525,19 @@ class ChatUiStateTest {
                 )
             }
         }
-        waitForTag(ConversationDetailTestTags.entry("e2"))
-        composeRule.onNodeWithText("./gradlew test").assertIsDisplayed()
-        composeRule.onNodeWithText("BUILD SUCCESSFUL").assertIsDisplayed()
+        val activityId = ChatRows.activityId("step-e2")
+        waitForTag(ConversationDetailTestTags.activityBubble(activityId))
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityToggle(activityId)).performClick()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("step-e2")).performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepAction("step-e2"),
+            useUnmergedTree = true,
+        ).assertExists()
+        composeRule.onNodeWithTag(ConversationDetailTestTags.activityStepToggle("step-orphan-e3")).performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepObservation("step-orphan-e3"),
+            useUnmergedTree = true,
+        ).assertExists()
     }
 
     @Test
@@ -542,7 +568,7 @@ class ChatUiStateTest {
             }
         }
         waitForTag(ConversationDetailTestTags.Input)
-        val longText = "draft ".repeat(200).trim()
+        val longText = "x".repeat(16_000)
         composeRule.onNodeWithTag(ConversationDetailTestTags.Input).performTextInput(longText)
         composeRule.onNodeWithTag(ConversationDetailTestTags.Input).assertTextContains(longText)
 

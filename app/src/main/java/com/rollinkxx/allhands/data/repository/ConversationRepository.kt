@@ -27,6 +27,10 @@ interface ConversationRepository {
     suspend fun getConversation(conversationId: String): ApiResult<AppConversation>
 
     suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit>
+
+    suspend fun deleteConversation(conversationId: String): ApiResult<Unit>
+
+    suspend fun renameConversation(conversationId: String, title: String): ApiResult<Unit>
 }
 
 class DefaultConversationRepository(
@@ -68,6 +72,12 @@ class DefaultConversationRepository(
 
     override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> =
         withClient { client -> client.sendMessage(conversationId = conversationId, text = text) }
+
+    override suspend fun deleteConversation(conversationId: String): ApiResult<Unit> =
+        withClient { client -> client.deleteAppConversation(conversationId) }
+
+    override suspend fun renameConversation(conversationId: String, title: String): ApiResult<Unit> =
+        withClient { client -> client.renameAppConversation(conversationId, title) }
 
     private suspend fun <T> withClient(block: suspend (OpenHandsApi) -> ApiResult<T>): ApiResult<T> {
         val apiKey = authRepository.storedApiKey()

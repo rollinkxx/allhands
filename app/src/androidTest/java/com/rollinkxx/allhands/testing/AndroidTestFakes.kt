@@ -47,6 +47,12 @@ class FakeConversationRepository : ConversationRepository {
         sendCalls += conversationId to text
         return sendResult
     }
+
+    override suspend fun deleteConversation(conversationId: String): ApiResult<Unit> =
+        ApiResult.Success(Unit)
+
+    override suspend fun renameConversation(conversationId: String, title: String): ApiResult<Unit> =
+        ApiResult.Success(Unit)
 }
 
 fun conversation(id: String, title: String) = AppConversation(
@@ -115,6 +121,9 @@ class FakeConversationFilesRepository : ConversationFilesRepository {
         uploadCalls += conversationId to source
         return uploadResult
     }
+
+    override suspend fun downloadFile(conversationId: String, relativePath: String): ApiResult<ByteArray> =
+        ApiResult.Success(ByteArray(0))
 }
 
 class FakeConversationCreationRepository : ConversationCreationRepository {

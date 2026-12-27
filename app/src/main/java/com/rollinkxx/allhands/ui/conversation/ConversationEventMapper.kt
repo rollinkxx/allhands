@@ -7,7 +7,17 @@ import java.time.OffsetDateTime
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-enum class ChatEntryKind { USER, ASSISTANT, ACTION, OBSERVATION, ATTACHMENT, UNKNOWN }
+enum class ChatEntryKind {
+    USER,
+    ASSISTANT,
+    STEP,
+    ATTACHMENT,
+    NOTICE,
+    UNKNOWN_GROUP,
+    ACTION,
+    OBSERVATION,
+    UNKNOWN,
+}
 
 /** Who produced an entry. Only messages group; tools and meta rows never do. */
 enum class ChatSender { USER, AGENT, SYSTEM }
@@ -27,6 +37,8 @@ data class AttachmentInfo(
     val sizeBytes: Long,
     val relativePath: String? = null,
     val sourceAvailable: Boolean = true,
+    val contentType: String? = null,
+    val localUri: String? = null,
 )
 
 /** A server echo that is shorter than the text the user sent. [body] keeps the full text. */
@@ -50,6 +62,8 @@ data class ChatEntry(
     val attachment: AttachmentInfo? = null,
     val failureMessage: String? = null,
     val truncation: ServerTruncation? = null,
+    val step: StepInfo? = null,
+    val unknownGroup: UnknownGroupInfo? = null,
 )
 
 /**

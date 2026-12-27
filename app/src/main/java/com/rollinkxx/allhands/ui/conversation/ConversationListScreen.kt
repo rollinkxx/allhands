@@ -1,7 +1,8 @@
 package com.rollinkxx.allhands.ui.conversation
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +23,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -34,7 +37,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -73,6 +78,15 @@ object ConversationListTestTags {
     fun time(id: String): String = "conversation_list_time_$id"
     fun sandboxChip(id: String): String = "conversation_list_sandbox_$id"
     fun executionChip(id: String): String = "conversation_list_execution_$id"
+    const val ActionSheet = "conversation_list_action_sheet"
+    const val ActionOpen = "conversation_list_action_open"
+    const val ActionRename = "conversation_list_action_rename"
+    const val ActionDelete = "conversation_list_action_delete"
+    const val DeleteDialog = "conversation_list_delete_dialog"
+    const val DeleteConfirm = "conversation_list_delete_confirm"
+    const val RenameDialog = "conversation_list_rename_dialog"
+    const val RenameInput = "conversation_list_rename_input"
+    const val RenameConfirm = "conversation_list_rename_confirm"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,6 +127,8 @@ fun ConversationListRoute(
         onOpenConversation = onOpenConversation,
         onNewConversation = onNewConversation,
         onSignOut = onSignOut,
+        onDeleteConversation = viewModel::deleteConversation,
+        onRenameConversation = viewModel::renameConversation,
         modifier = modifier,
     )
 }
@@ -129,9 +145,15 @@ fun ConversationListScreen(
     onOpenConversation: (String) -> Unit,
     onNewConversation: () -> Unit,
     onSignOut: () -> Unit,
+    onDeleteConversation: (String) -> Unit = {},
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     now: Instant = Instant.now(),
 ) {
+    var actionTarget by remember { mutableStateOf<AppConversation?>(null) }
+    var deleteTarget by remember { mutableStateOf<AppConversation?>(null) }
+    var renameTarget by remember { mutableStateOf<AppConversation?>(null) }
+    var renameText by remember { mutableStateOf("") }
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -250,6 +272,7 @@ fun ConversationListScreen(
                     else -> ConversationList(
                         state = state,
                         onOpenConversation = onOpenConversation,
+                        onLongPressConversation = { actionTarget = it },
                         onLoadMore = onLoadMore,
                         onRetryLoadMore = onLoadMore,
                         now = now,
@@ -257,6 +280,98 @@ fun ConversationListScreen(
                 }
             }
         }
+    }
+
+    actionTarget?.let { target ->
+        ModalBottomSheet(
+            onDismissRequest = { actionTarget = null },
+            modifier = Modifier.testTag(ConversationListTestTags.ActionSheet),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = target.title?.takeIf { it.isNotBlank() } ?: target.id,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                TextButton(
+                    onClick = {
+                        actionTarget = null
+                        onOpenConversation(target.id)
+                    },
+                    modifier = Modifier.testTag(ConversationListTestTags.ActionOpen),
+                ) { Text("Buka") }
+                TextButton(
+                    onClick = {
+                        actionTarget = null
+                        renameTarget = target
+                        renameText = target.title.orEmpty()
+                    },
+                    modifier = Modifier.testTag(ConversationListTestTags.ActionRename),
+                ) { Text("Ganti judul") }
+                TextButton(
+                    onClick = {
+                        actionTarget = null
+                        deleteTarget = target
+                    },
+                    modifier = Modifier.testTag(ConversationListTestTags.ActionDelete),
+                ) { Text("Hapus percakapan") }
+            }
+        }
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Hapus percakapan?") },
+            text = {
+                Text("Percakapan \"${target.title?.takeIf { it.isNotBlank() } ?: target.id}\" akan dihapus.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTarget = null
+                        onDeleteConversation(target.id)
+                    },
+                    modifier = Modifier.testTag(ConversationListTestTags.DeleteConfirm),
+                ) { Text("Hapus") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Batal") }
+            },
+            modifier = Modifier.testTag(ConversationListTestTags.DeleteDialog),
+        )
+    }
+
+    renameTarget?.let { target ->
+        val valid = renameText.trim().isNotEmpty() &&
+            renameText.trim().length <= ConversationListViewModel.MAX_TITLE_LENGTH
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Ganti judul") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    label = { Text("Judul") },
+                    modifier = Modifier.testTag(ConversationListTestTags.RenameInput),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val title = renameText.trim()
+                        renameTarget = null
+                        onRenameConversation(target.id, title)
+                    },
+                    enabled = valid,
+                    modifier = Modifier.testTag(ConversationListTestTags.RenameConfirm),
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Batal") }
+            },
+            modifier = Modifier.testTag(ConversationListTestTags.RenameDialog),
+        )
     }
 }
 
@@ -271,6 +386,7 @@ private fun CenteredContent(content: @Composable () -> Unit) {
 private fun ConversationList(
     state: ConversationListUiState,
     onOpenConversation: (String) -> Unit,
+    onLongPressConversation: (AppConversation) -> Unit,
     onLoadMore: () -> Unit,
     onRetryLoadMore: () -> Unit,
     now: Instant,
@@ -284,6 +400,7 @@ private fun ConversationList(
                 conversation = conversation,
                 now = now,
                 onClick = { onOpenConversation(conversation.id) },
+                onLongPress = { onLongPressConversation(conversation) },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
@@ -299,9 +416,14 @@ private fun ConversationList(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun ConversationRow(conversation: AppConversation, now: Instant, onClick: () -> Unit) {
+private fun ConversationRow(
+    conversation: AppConversation,
+    now: Instant,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
     val colors = MaterialTheme.allHandsColors
     val title = conversation.title?.takeIf { it.isNotBlank() } ?: conversation.id
     val repository = conversation.selectedRepository
@@ -321,7 +443,7 @@ private fun ConversationRow(conversation: AppConversation, now: Instant, onClick
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
             .testTag(ConversationListTestTags.row(conversation.id))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,

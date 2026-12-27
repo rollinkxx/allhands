@@ -61,8 +61,10 @@ data class ConversationDetailUiState(
     val earlierErrorMessage: String? = null,
     val newMessageCount: Int = 0,
     val scrollToBottomRequests: Int = 0,
-    val expandedGroupIds: Set<String> = emptySet(),
-    val expandedToolIds: Set<String> = emptySet(),
+    val expandedStepIds: Set<String> = emptySet(),
+    val collapsedStepIds: Set<String> = emptySet(),
+    val expandedActivityIds: Set<String> = emptySet(),
+    val collapsedActivityIds: Set<String> = emptySet(),
     val animateEntryId: String? = null,
     val lastEventAtMillis: Long? = null,
     val sendSequence: Int = 0,
@@ -155,26 +157,36 @@ class ConversationDetailViewModel(
         _uiState.update { it.copy(newMessageCount = 0) }
     }
 
-    fun toggleToolGroup(groupId: String) {
+    fun toggleActivity(activityId: String) {
         _uiState.update { current ->
-            val expanded = if (groupId in current.expandedGroupIds) {
-                current.expandedGroupIds - groupId
+            if (activityId in current.expandedActivityIds) {
+                current.copy(
+                    expandedActivityIds = current.expandedActivityIds - activityId,
+                    collapsedActivityIds = current.collapsedActivityIds + activityId,
+                )
             } else {
-                current.expandedGroupIds + groupId
+                current.copy(
+                    expandedActivityIds = current.expandedActivityIds + activityId,
+                    collapsedActivityIds = current.collapsedActivityIds - activityId,
+                )
             }
-            current.copy(expandedGroupIds = expanded)
         }
         publish()
     }
 
-    fun toggleTool(entryId: String) {
+    fun toggleStep(entryId: String) {
         _uiState.update { current ->
-            val expanded = if (entryId in current.expandedToolIds) {
-                current.expandedToolIds - entryId
+            if (entryId in current.expandedStepIds) {
+                current.copy(
+                    expandedStepIds = current.expandedStepIds - entryId,
+                    collapsedStepIds = current.collapsedStepIds + entryId,
+                )
             } else {
-                current.expandedToolIds + entryId
+                current.copy(
+                    expandedStepIds = current.expandedStepIds + entryId,
+                    collapsedStepIds = current.collapsedStepIds - entryId,
+                )
             }
-            current.copy(expandedToolIds = expanded)
         }
         publish()
     }
@@ -276,7 +288,7 @@ class ConversationDetailViewModel(
                         markAttachmentAnnouncementFailed(entryId, message)
                         _uiState.update {
                             it.copy(
-                                uploadErrorMessage = message,
+                                uploadErrorMessage = null,
                                 sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
                             )
                         }
@@ -359,7 +371,7 @@ class ConversationDetailViewModel(
                 uploadTotalBytes = 0L,
                 uploadEntryId = null,
                 uploadMessage = null,
-                uploadErrorMessage = "Upload cancelled.",
+                uploadErrorMessage = null,
             )
         }
         publish()
@@ -458,7 +470,7 @@ class ConversationDetailViewModel(
                                 uploadTotalBytes = 0L,
                                 uploadEntryId = null,
                                 uploadMessage = null,
-                                uploadErrorMessage = result.error.toUserMessage(),
+                                uploadErrorMessage = null,
                                 sessionExpired = it.sessionExpired || result.error.requiresReauthentication(),
                             )
                         }
@@ -525,8 +537,15 @@ class ConversationDetailViewModel(
 
     private fun hasUserMessage(text: String): Boolean =
         events.any { event ->
-            event.toChatEntry().let { it.kind == ChatEntryKind.USER && it.body?.trim() == text }
+            event.kind == "MessageEvent" &&
+                event.toChatEntry().let { it.kind == ChatEntryKind.USER && it.body?.trim() == text }
         } || optimistic.values.any { it.kind == ChatEntryKind.USER && it.body?.trim() == text }
+
+    suspend fun loadAttachmentThumbnail(relativePath: String): ByteArray? =
+        when (val result = filesRepository.downloadFile(conversationId, relativePath)) {
+            is ApiResult.Success -> result.value
+            is ApiResult.Failure -> null
+        }
 
     /** Reports a file that was rejected before any upload started (size, name, readability). */
     fun reportUploadProblem(rejection: UploadRejection) {
@@ -602,7 +621,13 @@ class ConversationDetailViewModel(
         timestamp = Instant.ofEpochMilli(nowMillis()).toString(),
         sender = ChatSender.USER,
         state = state,
-        attachment = AttachmentInfo(source.fileName, source.lengthBytes, relativePath),
+        attachment = AttachmentInfo(
+            fileName = source.fileName,
+            sizeBytes = source.lengthBytes,
+            relativePath = relativePath,
+            contentType = source.contentType,
+            localUri = source.localUri,
+        ),
         failureMessage = failure,
     )
 
@@ -626,6 +651,8 @@ class ConversationDetailViewModel(
                     sizeBytes = item.sizeBytes,
                     relativePath = item.relativePath,
                     sourceAvailable = false,
+                    contentType = item.contentType,
+                    localUri = item.localUri,
                 ),
                 failureMessage = "Pick the file again after the app restarts",
             )
@@ -650,6 +677,8 @@ class ConversationDetailViewModel(
                     fileName = info.fileName,
                     sizeBytes = info.sizeBytes,
                     relativePath = info.relativePath,
+                    contentType = info.contentType,
+                    localUri = info.localUri,
                 )
             }
         if (pending.isEmpty()) {
@@ -706,14 +735,14 @@ class ConversationDetailViewModel(
     private fun newMessageEntriesSince(knownIds: Set<String>): Int {
         val announcements = knownAnnouncementTexts()
         return events.count { event ->
-            event.id !in knownIds && event.toChatEntry().let {
+            event.id !in knownIds && event.kind == "MessageEvent" && event.toChatEntry().let {
                 it.kind in MESSAGE_KINDS && !isAnnouncementEntry(it, announcements)
             }
         }
     }
 
     private fun newestEntryId(): String? =
-        reconcileEntries(events.toChatEntries()).entries.lastOrNull()?.id
+        reconcileEntries(TimelineBuilder.build(events)).entries.lastOrNull()?.id
 
     private fun newestEventMillis(): Long? = events.mapNotNull { parseEventInstant(it.timestamp) }
         .maxOrNull()
@@ -752,7 +781,7 @@ class ConversationDetailViewModel(
     }
 
     private fun totalEntryCount(): Int =
-        events.size + optimistic.size + attachments.size
+        TimelineBuilder.build(events).size + optimistic.size + attachments.size
 
     private data class ReconcileResult(
         val entries: List<ChatEntry>,
@@ -841,19 +870,29 @@ class ConversationDetailViewModel(
     }
 
     private fun publish(isLoadingEarlier: Boolean = _uiState.value.isLoadingEarlier) {
-        val serverEntries = events.toChatEntries()
+        val serverEntries = TimelineBuilder.build(events)
         val reconciled = reconcileEntries(serverEntries)
         val all = reconciled.entries
         // Entries are chronological, so takeLast keeps the newest window; pending rows stay last.
         val visible = all.takeLast(window)
-        val expandedGroups = _uiState.value.expandedGroupIds
-        val expandedTools = _uiState.value.expandedToolIds
-        val rows = ChatRows.build(visible, expandedGroups, expandedTools, zone)
+        val expandedSteps = _uiState.value.expandedStepIds
+        val collapsedSteps = _uiState.value.collapsedStepIds
+        val expandedActivity = _uiState.value.expandedActivityIds
+        val collapsedActivity = _uiState.value.collapsedActivityIds
         val now = nowMillis()
         val activity = AgentActivityRules.resolve(
             executionStatus = _uiState.value.executionStatus,
             lastEventAtMillis = lastEventAtMillis,
             nowMillis = now,
+        )
+        val rows = ChatRows.build(
+            entries = visible,
+            expandedStepIds = expandedSteps,
+            collapsedStepIds = collapsedSteps,
+            expandedActivityIds = expandedActivity,
+            collapsedActivityIds = collapsedActivity,
+            agentWorking = activity == AgentActivity.Working,
+            zone = zone,
         )
         _uiState.update {
             it.copy(
@@ -874,6 +913,8 @@ class ConversationDetailViewModel(
         val fileName: String,
         val sizeBytes: Long,
         val relativePath: String? = null,
+        val contentType: String? = null,
+        val localUri: String? = null,
     )
 
     companion object {

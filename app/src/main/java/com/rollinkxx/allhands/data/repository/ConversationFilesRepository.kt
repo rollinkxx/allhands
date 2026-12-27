@@ -16,6 +16,7 @@ import com.rollinkxx.allhands.data.upload.UploadProgress
 import com.rollinkxx.allhands.data.upload.UploadSource
 import com.rollinkxx.allhands.data.upload.UploadValidation
 import com.rollinkxx.allhands.data.upload.toLocalFailure
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Uploads a local file into the workspace of a running conversation. */
@@ -25,6 +26,8 @@ interface ConversationFilesRepository {
         source: UploadSource,
         onProgress: (UploadProgress) -> Unit = {},
     ): ApiResult<UploadOutcome>
+
+    suspend fun downloadFile(conversationId: String, relativePath: String): ApiResult<ByteArray>
 }
 
 /**
@@ -56,7 +59,7 @@ class DefaultConversationFilesRepository(
             ?: return ApiResult.Failure(ApiError.Unauthorized)
 
         onProgress(UploadProgress(UploadPhase.RESOLVING))
-        val conversationResult = withTimeoutOrNull(RESOLVE_TIMEOUT_MILLIS) {
+        val conversationResult = withTimeoutRetry(RESOLVE_TIMEOUT_MILLIS) {
             clientFactory(apiKey).getAppConversations(listOf(conversationId))
         } ?: return ApiResult.Failure(
             timeoutFailure(UploadStage.RESOLVING, "cloud", "", RESOLVE_TIMEOUT_MILLIS),
@@ -76,7 +79,7 @@ class DefaultConversationFilesRepository(
         }
 
         onProgress(UploadProgress(UploadPhase.WORKSPACE))
-        val workspaceResult = withTimeoutOrNull(WORKSPACE_TIMEOUT_MILLIS) {
+        val workspaceResult = withTimeoutRetry(WORKSPACE_TIMEOUT_MILLIS) {
             agentServerApi.workspaceDirectory(endpoint, sessionApiKey)
         } ?: return ApiResult.Failure(
             timeoutFailure(UploadStage.WORKSPACE, endpoint.baseUrl.host, relativePath, WORKSPACE_TIMEOUT_MILLIS),
@@ -99,6 +102,44 @@ class DefaultConversationFilesRepository(
         )
     }
 
+    override suspend fun downloadFile(
+        conversationId: String,
+        relativePath: String,
+    ): ApiResult<ByteArray> {
+        val apiKey = authRepository.storedApiKey()
+            ?: return ApiResult.Failure(ApiError.Unauthorized)
+        val conversationResult = clientFactory(apiKey).getAppConversations(listOf(conversationId))
+        val conversation = when (conversationResult) {
+            is ApiResult.Failure -> return conversationResult
+            is ApiResult.Success -> conversationResult.value.firstOrNull { it.id == conversationId }
+                ?: return ApiResult.Failure(ApiError.NotFound)
+        }
+        val sessionApiKey = conversation.sessionApiKey?.takeIf { it.isNotBlank() }
+            ?: return ApiResult.Failure(ApiError.Local(LocalFailure.MissingSessionKey))
+        val endpoint = when (val resolution = AgentServerUrlPolicy.resolve(conversation.conversationUrl, conversationId)) {
+            is EndpointResolution.Resolved -> resolution.endpoint
+            else -> return ApiResult.Failure(ApiError.Local(LocalFailure.UntrustedAgentServer))
+        }
+        val workspace = when (val result = agentServerApi.workspaceDirectory(endpoint, sessionApiKey)) {
+            is ApiResult.Failure -> return result
+            is ApiResult.Success -> result.value
+        }
+        val safeDirectory = UploadValidation.sanitizeWorkspaceDirectory(workspace)
+            ?: return ApiResult.Failure(ApiError.Local(LocalFailure.InvalidUploadPath))
+        val absolutePath = "${safeDirectory.trimEnd('/')}/$relativePath"
+        return agentServerApi.downloadFile(endpoint, sessionApiKey, absolutePath)
+    }
+
+    private suspend fun <T> withTimeoutRetry(
+        timeoutMillis: Long,
+        block: suspend () -> T,
+    ): T? {
+        val first = withTimeoutOrNull(timeoutMillis) { block() }
+        if (first != null) return first
+        delay(RETRY_DELAY_MILLIS)
+        return withTimeoutOrNull(timeoutMillis) { block() }
+    }
+
     private fun timeoutFailure(
         stage: UploadStage,
         host: String,
@@ -114,7 +155,8 @@ class DefaultConversationFilesRepository(
     )
 
     private companion object {
-        const val RESOLVE_TIMEOUT_MILLIS = 15_000L
-        const val WORKSPACE_TIMEOUT_MILLIS = 15_000L
+        const val RESOLVE_TIMEOUT_MILLIS = 30_000L
+        const val WORKSPACE_TIMEOUT_MILLIS = 60_000L
+        const val RETRY_DELAY_MILLIS = 1_000L
     }
 }

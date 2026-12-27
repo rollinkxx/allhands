@@ -7,8 +7,10 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -104,8 +106,23 @@ class ConversationDetailRouteTest {
 
         composeRule.onNodeWithText("Build the list screen").assertIsDisplayed()
         composeRule.onNodeWithText("On it.").assertIsDisplayed()
-        composeRule.onNodeWithText("ls -la").assertIsDisplayed()
-        composeRule.onNodeWithText("README.md").assertIsDisplayed()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityToggle(ChatRows.activityId("step-e3")),
+        ).performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepToggle("step-e3"),
+        ).performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepAction("step-e3"),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepToggle("step-orphan-e4"),
+        ).performClick()
+        composeRule.onNodeWithTag(
+            ConversationDetailTestTags.activityStepObservation("step-orphan-e4"),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
         composeRule.onNodeWithText("FutureUnknownEvent").assertIsDisplayed()
         composeRule.onNodeWithText("never-rendered").assertDoesNotExist()
     }

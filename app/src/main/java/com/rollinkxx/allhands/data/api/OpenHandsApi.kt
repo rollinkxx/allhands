@@ -35,6 +35,10 @@ interface OpenHandsApi {
 
     suspend fun getStartTasks(ids: List<String>): ApiResult<List<AppConversationStartTask>>
 
+    suspend fun deleteAppConversation(conversationId: String): ApiResult<Unit>
+
+    suspend fun renameAppConversation(conversationId: String, title: String): ApiResult<Unit>
+
     companion object {
         const val DEFAULT_LIMIT = 20
 
