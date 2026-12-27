@@ -1,0 +1,496 @@
+package com.rollinkxx.allhands.ui.conversation
+
+import com.rollinkxx.allhands.data.api.ApiError
+import com.rollinkxx.allhands.data.api.ApiResult
+import com.rollinkxx.allhands.data.api.model.ConversationEventPage
+import com.rollinkxx.allhands.data.upload.UploadSource
+import com.rollinkxx.allhands.testing.FakeConversationFilesRepository
+import com.rollinkxx.allhands.testing.FakeConversationRepository
+import com.rollinkxx.allhands.testing.MainDispatcherRule
+import com.rollinkxx.allhands.testing.messageEvent
+import com.rollinkxx.allhands.testing.observationEvent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ConversationDetailChatTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val filesRepository = FakeConversationFilesRepository()
+
+    private fun events(count: Int, startIndex: Int = 1) = (startIndex until startIndex + count).map { index ->
+        messageEvent(
+            id = "e$index",
+            role = if (index % 2 == 0) "assistant" else "user",
+            text = "message $index",
+            timestamp = java.time.Instant.parse("2026-12-26T10:00:00Z")
+                .plusSeconds(index.toLong())
+                .toString(),
+        )
+    }
+
+    private fun viewModel(
+        repository: FakeConversationRepository,
+        clock: () -> Long = { 1_700_000_000_000L },
+    ) = ConversationDetailViewModel(
+        conversationId = "conv_1",
+        repository = repository,
+        filesRepository = filesRepository,
+        pollIntervalMillis = 2_000,
+        nowMillis = clock,
+    )
+
+    @Test
+    fun `first load renders at most two hundred rows`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationRepository().apply {
+            eventsHandler = { _, _ -> ApiResult.Success(ConversationEventPage(events(300))) }
+        }
+        val model = viewModel(repository)
+
+        model.startPolling()
+        runCurrent()
+        model.stopPolling()
+
+        assertEquals(200, model.uiState.value.entries.size)
+        assertEquals(300, model.uiState.value.totalEntries)
+        assertTrue(model.uiState.value.hasEarlier)
+        assertEquals("e300", model.uiState.value.entries.last().id)
+    }
+
+    @Test
+    fun `load earlier grows the window by two hundred and hides the button`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ -> ApiResult.Success(ConversationEventPage(events(300))) }
+            }
+            val model = viewModel(repository)
+            model.startPolling()
+            runCurrent()
+            model.stopPolling()
+
+            model.loadEarlier()
+            runCurrent()
+
+            assertEquals(300, model.uiState.value.entries.size)
+            assertFalse(model.uiState.value.hasEarlier)
+            assertEquals(200, model.uiState.value.windowSize)
+        }
+
+    @Test
+    fun `load earlier stops when the cursor returns nothing new`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            var page = 0
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    page++
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = events(10),
+                            nextPageId = if (page == 1) "cursor-1" else null,
+                        ),
+                    )
+                }
+            }
+            val model = viewModel(repository)
+            model.startPolling()
+            runCurrent()
+            model.stopPolling()
+
+            model.loadEarlier()
+            runCurrent()
+
+            assertFalse(model.uiState.value.hasEarlier)
+            assertTrue(repository.eventPageCalls.contains("cursor-1"))
+        }
+
+    @Test
+    fun `optimistic send shows pending immediately and sent after the request`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository()
+            val model = viewModel(repository)
+
+            model.sendMessage("hello agent")
+            val pending = model.uiState.value.entries.last()
+            assertEquals(ChatEntryKind.USER, pending.kind)
+            assertEquals(EntryState.PENDING, pending.state)
+            assertEquals("hello agent", pending.body)
+
+            runCurrent()
+            assertEquals(EntryState.SENT, model.uiState.value.entries.last().state)
+            assertEquals(listOf("conv_1" to "hello agent"), repository.sendCalls)
+            assertFalse(model.uiState.value.isSending)
+        }
+
+    @Test
+    fun `server echo replaces the local row instead of duplicating it`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("server-1", "user", "hello agent", "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val model = viewModel(repository)
+            model.sendMessage("hello agent")
+            runCurrent()
+            model.retry()
+            runCurrent()
+
+            val bodies = model.uiState.value.entries.map { it.body }
+            assertEquals(1, bodies.count { it == "hello agent" })
+            assertTrue(model.uiState.value.entries.any { it.id == "server-1" })
+        }
+
+    @Test
+    fun `failed send keeps the text, shows a retry and never retries alone`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                sendHandler = { _, _ -> ApiResult.Failure(ApiError.Conflict) }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage("please build")
+            runCurrent()
+
+            val failed = model.uiState.value.entries.last()
+            assertEquals(EntryState.FAILED, failed.state)
+            assertEquals("please build", failed.body)
+            assertNotNull(failed.failureMessage)
+            assertNotNull(model.uiState.value.sendErrorMessage)
+            assertEquals(1, repository.sendCalls.size)
+
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertEquals("no automatic retry", 1, repository.sendCalls.size)
+
+            model.retrySend(failed.id)
+            runCurrent()
+            assertEquals(2, repository.sendCalls.size)
+            assertEquals(EntryState.FAILED, model.uiState.value.entries.last().state)
+        }
+
+    @Test
+    fun `retry after a transport failure marks the row sent`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                sendHandler = { _, _ -> ApiResult.Failure(ApiError.Server(503)) }
+            }
+            val model = viewModel(repository)
+            model.sendMessage("second try")
+            runCurrent()
+            val failedId = model.uiState.value.entries.last().id
+
+            repository.sendHandler = { _, _ -> ApiResult.Success(Unit) }
+            model.retrySend(failedId)
+            runCurrent()
+
+            assertEquals(EntryState.SENT, model.uiState.value.entries.last().state)
+            assertEquals(2, repository.sendCalls.size)
+        }
+
+    @Test
+    fun `attachment is a chat row that goes uploading then uploaded`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val model = viewModel(FakeConversationRepository())
+
+            model.uploadFile(UploadSource.fromBytes("notes.txt", "hi".toByteArray()))
+            val uploading = model.uiState.value.entries.last()
+            assertEquals(ChatEntryKind.ATTACHMENT, uploading.kind)
+            assertEquals(EntryState.UPLOADING, uploading.state)
+            assertEquals("notes.txt", uploading.attachment?.fileName)
+
+            runCurrent()
+            assertEquals(EntryState.UPLOADED, model.uiState.value.entries.last().state)
+            assertEquals(1, filesRepository.uploadCalls.size)
+        }
+
+    @Test
+    fun `failed attachment keeps the row and retries only on demand`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            filesRepository.uploadHandler = { _, _ -> ApiResult.Failure(ApiError.Server(500)) }
+            val model = viewModel(FakeConversationRepository())
+
+            model.uploadFile(UploadSource.fromBytes("big.bin", "x".toByteArray()))
+            runCurrent()
+
+            val failed = model.uiState.value.entries.last()
+            assertEquals(EntryState.FAILED, failed.state)
+            assertNotNull(failed.failureMessage)
+            assertEquals(1, filesRepository.uploadCalls.size)
+
+            filesRepository.uploadHandler = { _, _ -> ApiResult.Success(Unit) }
+            model.retryUpload(failed.id)
+            runCurrent()
+
+            assertEquals(EntryState.UPLOADED, model.uiState.value.entries.last().state)
+            assertEquals(2, filesRepository.uploadCalls.size)
+        }
+
+    @Test
+    fun `new rows while scrolled up are counted and cleared when seen`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            var page = 0
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    page++
+                    ApiResult.Success(ConversationEventPage(events(if (page == 1) 3 else 5)))
+                }
+            }
+            val model = viewModel(repository)
+            model.startPolling()
+            runCurrent()
+            assertEquals(0, model.uiState.value.newMessageCount)
+
+            model.onAtBottomChanged(false)
+            advanceTimeBy(2_000)
+            runCurrent()
+            model.stopPolling()
+
+            assertEquals(2, model.uiState.value.newMessageCount)
+
+            model.onNewMessagesSeen()
+            assertEquals(0, model.uiState.value.newMessageCount)
+        }
+
+    @Test
+    fun `activity is working only while the status is active and events are fresh`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            var clock = 1_700_000_000_000L
+            val repository = FakeConversationRepository().apply {
+                conversationHandler = { id ->
+                    ApiResult.Success(
+                        com.rollinkxx.allhands.testing.conversation(id).copy(executionStatus = "running"),
+                    )
+                }
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                observationEvent("o1", "ok", "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val eventMillis = java.time.Instant.parse("2026-12-26T10:00:00Z").toEpochMilli()
+            clock = eventMillis + 5_000
+            val model = viewModel(repository) { clock }
+            model.startPolling()
+            runCurrent()
+            val first = model.uiState.value.activity
+
+            clock = eventMillis + 21_000
+            advanceTimeBy(2_000)
+            runCurrent()
+            val second = model.uiState.value.activity
+            model.stopPolling()
+
+            assertEquals(AgentActivity.Working, first)
+            assertEquals(AgentActivity.Waiting, second)
+        }
+
+    @Test
+    fun `terminal execution status shows waiting even with a fresh event`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                conversationHandler = { id ->
+                    ApiResult.Success(
+                        com.rollinkxx.allhands.testing.conversation(id).copy(executionStatus = "finished"),
+                    )
+                }
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                observationEvent("o1", "done", "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val eventMillis = java.time.Instant.parse("2026-12-26T10:00:00Z").toEpochMilli()
+            val model = viewModel(repository) { eventMillis + 1_000 }
+            model.startPolling()
+            runCurrent()
+            model.stopPolling()
+
+            assertEquals(AgentActivity.Waiting, model.uiState.value.activity)
+            assertEquals("finished", model.uiState.value.executionStatus)
+        }
+
+    @Test
+    fun `tool expand state survives a new poll`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationRepository().apply {
+            eventsHandler = { _, _ ->
+                ApiResult.Success(
+                    ConversationEventPage(
+                        items = listOf(
+                            observationEvent("t1", "a", "2026-12-26T10:00:00Z"),
+                            observationEvent("t2", "b", "2026-12-26T10:00:01Z"),
+                            observationEvent("t3", "c", "2026-12-26T10:00:02Z"),
+                        ),
+                    ),
+                )
+            }
+        }
+        val model = viewModel(repository)
+        model.startPolling()
+        runCurrent()
+        val groupId = (model.uiState.value.rows.filterIsInstance<ChatRow.ToolGroup>().single()).id
+
+        model.toggleToolGroup(groupId)
+        advanceTimeBy(2_000)
+        runCurrent()
+        model.stopPolling()
+
+        assertTrue(model.uiState.value.expandedGroupIds.contains(groupId))
+        assertTrue(model.uiState.value.rows.filterIsInstance<ChatRow.ToolGroup>().single().expanded)
+    }
+
+    @Test
+    fun `a second send while one is in flight is ignored`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository().apply {
+                sendHandler = { _, _ ->
+                    kotlinx.coroutines.delay(1_000)
+                    ApiResult.Success(Unit)
+                }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage("first")
+            runCurrent()
+            model.sendMessage("second")
+            runCurrent()
+
+            assertEquals("only one request may be in flight", 1, repository.sendCalls.size)
+            assertEquals("first", repository.sendCalls.single().second)
+
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(EntryState.SENT, model.uiState.value.entries.last().state)
+        }
+
+    @Test
+    fun `message over the limit is refused and never sent`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val repository = FakeConversationRepository()
+            val model = viewModel(repository)
+            val tooLong = "x".repeat(ConversationDetailViewModel.MAX_MESSAGE_LENGTH + 1)
+
+            model.sendMessage(tooLong)
+            runCurrent()
+
+            assertTrue(repository.sendCalls.isEmpty())
+            assertTrue(model.uiState.value.entries.isEmpty())
+            val message = model.uiState.value.sendErrorMessage
+            assertTrue("unexpected: $message", message != null && message.contains("limit"))
+        }
+
+    @Test
+    fun `message exactly at the limit is sent`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationRepository()
+        val model = viewModel(repository)
+        val atLimit = "y".repeat(ConversationDetailViewModel.MAX_MESSAGE_LENGTH)
+
+        model.sendMessage(atLimit)
+        runCurrent()
+
+        assertEquals(atLimit.length, repository.sendCalls.single().second.length)
+    }
+
+    @Test
+    fun `successful send reports confirmation so the composer can clear`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val model = viewModel(FakeConversationRepository())
+
+            model.sendMessage("confirmed text")
+            runCurrent()
+
+            assertTrue(model.uiState.value.lastSendSucceeded)
+            assertEquals("confirmed text", model.uiState.value.lastSentText)
+            assertEquals(1, model.uiState.value.sendSequence)
+        }
+
+    @Test
+    fun `failed send does not report confirmation`() = runTest(mainDispatcherRule.dispatcher) {
+        val repository = FakeConversationRepository().apply {
+            sendHandler = { _, _ -> ApiResult.Failure(ApiError.Server(503)) }
+        }
+        val model = viewModel(repository)
+
+        model.sendMessage("keep this text")
+        runCurrent()
+
+        assertFalse(model.uiState.value.lastSendSucceeded)
+        assertEquals("keep this text", model.uiState.value.lastSentText)
+        assertEquals("keep this text", model.uiState.value.entries.last().body)
+    }
+
+    @Test
+    fun `server echo shorter than the sent text raises a truncation warning`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val sent = "abcdefghij" + "k".repeat(40)
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("server-1", "user", "abcdefghij", "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage(sent)
+            runCurrent()
+            model.retry()
+            runCurrent()
+
+            val warning = model.uiState.value.truncationWarning
+            assertTrue("unexpected: $warning", warning != null && warning.contains("10 of 50"))
+        }
+
+    @Test
+    fun `a full echo does not raise a truncation warning`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val sent = "abcdefghij" + "k".repeat(40)
+            val repository = FakeConversationRepository().apply {
+                eventsHandler = { _, _ ->
+                    ApiResult.Success(
+                        ConversationEventPage(
+                            items = listOf(
+                                messageEvent("server-1", "user", sent, "2026-12-26T10:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+            }
+            val model = viewModel(repository)
+
+            model.sendMessage(sent)
+            runCurrent()
+            model.retry()
+            runCurrent()
+
+            assertNull(model.uiState.value.truncationWarning)
+        }
+}

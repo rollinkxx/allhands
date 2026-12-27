@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
 class FakeConversationRepository : ConversationRepository {
     var searchResult: ApiResult<AppConversationPage> = ApiResult.Success(AppConversationPage())
     var eventsResult: ApiResult<ConversationEventPage> = ApiResult.Success(ConversationEventPage())
+    var eventsHandler: suspend (String, Int) -> ApiResult<ConversationEventPage> = { _, _ -> eventsResult }
     var sendResult: ApiResult<Unit> = ApiResult.Success(Unit)
 
     val sendCalls = mutableListOf<Pair<String, String>>()
@@ -33,7 +34,11 @@ class FakeConversationRepository : ConversationRepository {
     override suspend fun loadEvents(
         conversationId: String,
         limit: Int,
-    ): ApiResult<ConversationEventPage> = eventsResult
+        pageId: String?,
+    ): ApiResult<ConversationEventPage> = eventsHandler(conversationId, limit)
+
+    override suspend fun getConversation(conversationId: String): ApiResult<AppConversation> =
+        ApiResult.Success(conversation(conversationId, "Build the Android app"))
 
     override suspend fun sendMessage(conversationId: String, text: String): ApiResult<Unit> {
         sendCalls += conversationId to text

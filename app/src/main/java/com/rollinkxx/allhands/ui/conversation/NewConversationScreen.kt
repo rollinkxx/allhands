@@ -50,6 +50,8 @@ object NewConversationTestTags {
     const val Progress = "new_conversation_progress"
     const val Status = "new_conversation_status"
     const val Error = "new_conversation_error"
+    const val InstructionCounter = "new_conversation_instruction_counter"
+    const val InstructionLimit = "new_conversation_instruction_limit"
     const val Back = "new_conversation_back"
 }
 
@@ -137,7 +139,34 @@ fun NewConversationScreen(
                 minLines = 4,
                 maxLines = 8,
                 enabled = !state.isBusy,
+                isError = state.isInstructionTooLong,
             )
+            Text(
+                text = stringResource(
+                    R.string.new_conversation_instruction_counter,
+                    state.instructionLength,
+                    NewConversationViewModel.MAX_INSTRUCTION_LENGTH,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.isInstructionTooLong) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.testTag(NewConversationTestTags.InstructionCounter),
+            )
+            if (state.isInstructionTooLong) {
+                Text(
+                    text = stringResource(
+                        R.string.new_conversation_instruction_too_long,
+                        state.instructionLength,
+                        NewConversationViewModel.MAX_INSTRUCTION_LENGTH,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag(NewConversationTestTags.InstructionLimit),
+                )
+            }
             OutlinedTextField(
                 value = state.repository,
                 onValueChange = onRepositoryChange,

@@ -21,6 +21,7 @@ interface OpenHandsApi {
     suspend fun searchConversationEvents(
         conversationId: String,
         limit: Int = DEFAULT_LIMIT,
+        pageId: String? = null,
     ): ApiResult<ConversationEventPage>
 
     suspend fun sendMessage(

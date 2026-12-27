@@ -139,6 +139,33 @@ class OpenHandsApiClientTest {
     }
 
     @Test
+    fun `sendMessage sends a five thousand character message without truncation`() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"success":true}"""))
+        val text = buildString {
+            repeat(4_980) { index -> append(('a'.code + index % 26).toChar()) }
+            append("END-MARKER")
+        }
+        assertEquals(4_990, text.length)
+
+        val result = api().sendMessage(conversationId = "conv-1", text = text)
+
+        assertTrue(result is ApiResult.Success)
+        val body = server.takeRequest().body?.utf8().orEmpty()
+        val sent = kotlinx.serialization.json.Json
+            .parseToJsonElement(body)
+            .let { it as kotlinx.serialization.json.JsonObject }
+            .getValue("content")
+            .let { it as kotlinx.serialization.json.JsonArray }[0]
+            .let { it as kotlinx.serialization.json.JsonObject }
+            .getValue("text")
+            .let { it as kotlinx.serialization.json.JsonPrimitive }
+            .content
+        assertEquals(text.length, sent.length)
+        assertEquals(text, sent)
+        assertTrue(sent.endsWith("END-MARKER"))
+    }
+
+    @Test
     fun `sendMessage maps gone and conflict without retrying`() = runTest {
         server.enqueue(MockResponse(code = 409, body = """{"detail":"finished"}"""))
         server.enqueue(MockResponse(code = 410, body = """{"detail":"deleted"}"""))

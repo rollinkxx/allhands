@@ -21,8 +21,6 @@
     <string name="conversations_retry">Retry</string>
     <string name="conversations_load_more">Load more</string>
     <string name="conversations_loading_more">Loading more…</string>
-    <string name="conversations_status">sandbox %1$s · exec %2$s</string>
-    <string name="conversations_updated">Updated %1$s</string>
     <string name="conversations_no_repository">No repository selected</string>
     <string name="conversations_new">New</string>
 
@@ -44,7 +42,6 @@
     <!-- Conversation detail -->
     <string name="conversation_detail_title">Conversation</string>
     <string name="conversation_back">Back</string>
-    <string name="conversation_loading">Loading events…</string>
     <string name="conversation_retry">Retry</string>
     <string name="conversation_empty">No events yet.</string>
     <string name="conversation_send_hint">Send a follow-up</string>
@@ -52,4 +49,34 @@
     <string name="conversation_sending">Sending…</string>
     <string name="conversation_attach">Attach file</string>
     <string name="conversation_uploading">Uploading…</string>
+
+    <!-- Chat (v0.2.0) -->
+    <string name="chat_agent">agent</string>
+    <string name="chat_you">You</string>
+    <string name="chat_working">working</string>
+    <string name="chat_waiting">waiting</string>
+    <string name="chat_sending">Sending…</string>
+    <string name="chat_failed">Failed to send</string>
+    <string name="chat_try_again">Try again</string>
+    <string name="chat_open">open</string>
+    <string name="chat_hide">hide</string>
+    <string name="chat_load_earlier">Load earlier messages</string>
+    <string name="chat_loading_earlier">Loading earlier…</string>
+    <string name="chat_copied">Copied</string>
+    <string name="chat_copy">Copy</string>
+    <string name="chat_empty_hint">Send an instruction to the agent to start.</string>
+    <string name="chat_empty_action">Write a message</string>
+    <string name="chat_attachment_label">Attachment</string>
+    <string name="chat_attachment_uploading">Uploading…</string>
+    <string name="chat_attachment_uploaded">Uploaded</string>
+    <string name="chat_attachment_failed">Upload failed</string>
+    <string name="chat_sandbox_chip">sandbox %1$s</string>
+    <string name="chat_execution_chip">exec %1$s</string>
+    <string name="chat_status_unknown">unknown</string>
+
+    <!-- Composer safety (v0.2.0) -->
+    <string name="chat_draft_counter">%1$d / %2$d</string>
+    <string name="chat_draft_too_long">Message is %1$d characters. The limit is %2$d.</string>
+    <string name="new_conversation_instruction_counter">%1$d / %2$d</string>
+    <string name="new_conversation_instruction_too_long">Instruction is %1$d characters. The limit is %2$d.</string>
 </resources>
