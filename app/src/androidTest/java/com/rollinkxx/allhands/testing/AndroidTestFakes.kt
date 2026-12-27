@@ -97,7 +97,7 @@ fun observationEvent(id: String, text: String) = ConversationEvent(
 
 fun unknownEvent(id: String) = ConversationEvent(
     id = id,
-    kind = "ConversationStateUpdateEvent",
+    kind = "FutureUnknownEvent",
     source = "environment",
     timestamp = "2026-12-26T10:00:12Z",
     value = JsonObject(mapOf("api_key" to JsonPrimitive("never-rendered"))),

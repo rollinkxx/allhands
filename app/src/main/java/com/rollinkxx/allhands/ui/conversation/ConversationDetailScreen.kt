@@ -1070,7 +1070,7 @@ private fun AttachmentRow(
 
             EntryState.CANCELLED -> AttachmentStatusWithRetry(
                 label = stringResource(R.string.chat_attachment_cancelled),
-                failure = null,
+                failure = entry.failureMessage,
                 entryId = entry.id,
                 canRetry = attachment?.sourceAvailable != false,
                 onRetry = onRetry,
@@ -1145,7 +1145,9 @@ private fun AttachmentStatusWithRetry(
             text = failure ?: label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.testTag(ConversationDetailTestTags.status(entryId)),
+            modifier = Modifier
+                .weight(1f)
+                .testTag(ConversationDetailTestTags.status(entryId)),
         )
         if (canRetry) {
             TextButton(

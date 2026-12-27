@@ -106,7 +106,7 @@ class ConversationDetailRouteTest {
         composeRule.onNodeWithText("On it.").assertIsDisplayed()
         composeRule.onNodeWithText("ls -la").assertIsDisplayed()
         composeRule.onNodeWithText("README.md").assertIsDisplayed()
-        composeRule.onNodeWithText("ConversationStateUpdateEvent").assertIsDisplayed()
+        composeRule.onNodeWithText("FutureUnknownEvent").assertIsDisplayed()
         composeRule.onNodeWithText("never-rendered").assertDoesNotExist()
     }
 
