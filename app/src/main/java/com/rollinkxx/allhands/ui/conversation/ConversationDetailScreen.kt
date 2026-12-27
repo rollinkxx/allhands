@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -48,6 +49,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -71,14 +73,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -159,6 +165,38 @@ object ConversationDetailTestTags {
     fun entryBody(id: String): String = "conversation_detail_body_$id"
     fun truncation(id: String): String = "conversation_detail_truncation_$id"
     fun copyFullText(id: String): String = "conversation_detail_copy_full_$id"
+}
+
+@Composable
+private fun DownArrowIcon(modifier: Modifier = Modifier) {
+    val color = LocalContentColor.current
+    Canvas(modifier = modifier.size(24.dp)) {
+        val stroke = 2.2.dp.toPx()
+        val middleX = size.width * 0.5f
+        val tipY = size.height * 0.68f
+        val wingY = size.height * 0.38f
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.22f, wingY),
+            end = Offset(middleX, tipY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(middleX, tipY),
+            end = Offset(size.width * 0.78f, wingY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(middleX, size.height * 0.18f),
+            end = Offset(middleX, tipY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
 }
 
 @Composable
@@ -489,8 +527,17 @@ fun ConversationDetailScreen(
                         item(key = "bottom_spacer") { Spacer(Modifier.height(8.dp)) }
                     }
 
+                    val scrollLabel = if (state.newMessageCount > 0) {
+                        pluralStringResource(
+                            R.plurals.chat_scroll_to_bottom_new,
+                            state.newMessageCount,
+                            state.newMessageCount,
+                        )
+                    } else {
+                        stringResource(R.string.chat_scroll_to_bottom)
+                    }
                     AnimatedVisibility(
-                        visible = state.newMessageCount > 0,
+                        visible = !atBottom,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(16.dp),
@@ -515,25 +562,35 @@ fun ConversationDetailScreen(
                             shadowElevation = 3.dp,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = scrollLabel
+                                }
                                 .testTag(ConversationDetailTestTags.NewMessages),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                ActivityDot(working = false, size = 6)
-                                Text(
-                                    text = pluralStringResource(
-                                        R.plurals.chat_new_messages,
-                                        state.newMessageCount,
-                                        state.newMessageCount,
-                                    ),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.testTag(
-                                        ConversationDetailTestTags.NewMessagesCount,
-                                    ),
-                                )
+                                DownArrowIcon()
+                                if (state.newMessageCount > 0) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError,
+                                    ) {
+                                        Text(
+                                            text = pluralStringResource(
+                                                R.plurals.chat_new_messages,
+                                                state.newMessageCount,
+                                                state.newMessageCount,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.testTag(
+                                                ConversationDetailTestTags.NewMessagesCount,
+                                            ),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -64,6 +64,7 @@
     <string name="chat_loading_earlier">Loading earlier…</string>
     <string name="chat_copied">Copied</string>
     <string name="chat_server_truncated">Server stored %1$d of %2$d characters</string>
+    <string name="chat_scroll_to_bottom">Scroll to bottom</string>
     <string name="chat_copy_full">Copy full text</string>
     <string name="chat_copy">Copy</string>
     <string name="chat_empty_hint">Send an instruction to the agent to start.</string>

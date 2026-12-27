@@ -4,6 +4,10 @@
         <item quantity="one">%1$d new</item>
         <item quantity="other">%1$d new</item>
     </plurals>
+    <plurals name="chat_scroll_to_bottom_new">
+        <item quantity="one">Scroll to bottom, %1$d new message</item>
+        <item quantity="other">Scroll to bottom, %1$d new messages</item>
+    </plurals>
     <plurals name="chat_open_group">
         <item quantity="one">open %1$d step</item>
         <item quantity="other">open %1$d steps</item>
