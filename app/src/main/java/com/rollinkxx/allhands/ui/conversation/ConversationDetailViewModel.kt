@@ -749,18 +749,17 @@ class ConversationDetailViewModel(
     }
 
     /**
-     * The newest page can be entirely tool activity. Walk older pages until a message is found,
-     * so a chat screen never opens with only activity bubbles.
+     * The newest page can be entirely tool activity. Walk older pages until three messages are
+     * loaded, five pages are fetched, or the server runs out of pages.
      */
-    private suspend fun loadInitialEvents(
-        first: ConversationEventPage,
-    ): Pair<List<ConversationEvent>, String?> {
+    private suspend fun loadInitialEvents(first: ConversationEventPage): InitialLoadResult {
         var merged = ConversationEventPayloadGate.sanitize(first.items).asReversed()
         var nextPageId = first.nextPageId
         var pages = 1
-        while (merged.none { it.kind == "MessageEvent" } &&
+        var messages = merged.count { it.kind == "MessageEvent" }
+        while (messages < INITIAL_MIN_MESSAGES &&
             nextPageId != null &&
-            pages < INITIAL_BACKFILL_PAGES
+            pages < INITIAL_PAGE_CAP
         ) {
             when (val older = repository.loadEvents(conversationId, limit = eventsPerPage, pageId = nextPageId)) {
                 is ApiResult.Success -> {
@@ -1021,7 +1020,9 @@ class ConversationDetailViewModel(
         const val MAX_MESSAGE_LENGTH = 20_000
         const val DEFAULT_WINDOW_SIZE = 200
         const val METADATA_POLL_EVERY = 10
-        const val INITIAL_BACKFILL_PAGES = 5
+        const val INITIAL_MIN_MESSAGES = 3
+        const val INITIAL_PAGE_CAP = 5
+        const val VIEWPORT_FILL_PAGE_CAP = 8
 
         /** Short echoes below this length are still shown, but not treated as a truncation match. */
         private const val MIN_TRUNCATION_MATCH = 8
