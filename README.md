@@ -121,9 +121,13 @@ Uploads use the sandbox agent server, not the Cloud API:
 3. Read the workspace root with `GET {agent_server_url}/api/conversations/<id>`.
 4. Upload with `POST {agent_server_url}/api/file/upload?path=<absolute path>` using the header
    `X-Session-API-Key: <session_api_key>` and multipart field `file`.
-5. After a successful upload, post one visible follow-up message naming `uploads/<file name>`.
+5. Treat a 200 as success only when the JSON body has `success: true` and a `file_size` equal to
+   the local byte count. Then download the same absolute path from `/api/file/download` and compare
+   the byte count. A missing file or size mismatch is a failure, never success.
+6. Only after verification, post one visible follow-up message naming `uploads/<file name>`.
    If that send fails the file stays uploaded, the message shows a failure with retry, and retry
-   sends only the message. One message is sent per relative path.
+   sends only the message. One message is sent per relative path. Verification failures show the
+   endpoint host, absolute path, HTTP status, and response body, with no session or API key.
 
 File names are sanitized (no `/`, `\`, control characters, `.` or `..`) and the destination is
 always `uploads/<file name>` relative to the workspace root, so a crafted name cannot escape the

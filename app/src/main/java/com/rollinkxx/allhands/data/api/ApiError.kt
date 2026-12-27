@@ -16,7 +16,22 @@ sealed interface ApiError {
 
     /** Client-side validation failure, detected before any request is sent. */
     data class Local(val failure: LocalFailure) : ApiError
+
+    /**
+     * Upload response or post-upload verification failed. [responseBody] is capped and must never
+     * contain the session key or API key.
+     */
+    data class UploadFailed(
+        val stage: UploadStage,
+        val host: String,
+        val path: String,
+        val httpStatus: Int?,
+        val responseBody: String?,
+        val reason: String,
+    ) : ApiError
 }
+
+enum class UploadStage { UPLOAD_RESPONSE, VERIFY_FILE }
 
 enum class LocalFailure {
     EmptyFile,
